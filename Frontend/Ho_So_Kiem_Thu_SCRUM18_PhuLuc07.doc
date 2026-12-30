@@ -1,0 +1,110 @@
+<html xmlns:o="urn:schemas-microsoft-com:office:office"
+      xmlns:w="urn:schemas-microsoft-com:office:word"
+      xmlns="http://www.w3.org/TR/REC-html40">
+<head>
+  <meta charset="utf-8" />
+  <title>Hồ sơ Kiểm thử Tích hợp Đa phân hệ (SCRUM-18 - Phụ lục 07)</title>
+  <style>
+    body { font-family: "Times New Roman", serif; font-size: 13pt; line-height: 1.5; color: #111; margin: 2cm; }
+    h1 { font-size: 17pt; text-align: center; text-transform: uppercase; color: #065f46; margin-bottom: 6pt; }
+    h2 { font-size: 13.5pt; color: #047857; border-bottom: 1px solid #cbd5e1; padding-bottom: 4pt; margin-top: 16pt; }
+    table { width: 100%; border-collapse: collapse; margin-top: 8pt; margin-bottom: 12pt; }
+    th, td { border: 1px solid #64748b; padding: 6pt 8pt; text-align: left; vertical-align: top; font-size: 11pt; }
+    th { background-color: #ecfdf5; color: #064e3b; font-weight: bold; }
+    .meta { text-align: center; font-style: italic; color: #475569; margin-bottom: 16pt; }
+    .pass { color: #047857; font-weight: bold; }
+    code { font-family: Consolas, monospace; font-size: 10pt; background-color: #f1f5f9; padding: 1pt 3pt; }
+  </style>
+</head>
+<body>
+  <h1>HỒ SƠ KIỂM THỬ TÍCH HỢP ĐA PHÂN HỆ (PHỤ LỤC 07)</h1>
+  <p class="meta">
+    Mã công việc Jira: <b>SCRUM-18</b> · Dự án: Vườn thông minh - Team 4 - CK-A13 (INF1203)<br/>
+    Đối tượng kiểm thử: ESP32 &rarr; Backend (<code>192.168.69.103:8000</code>) &rarr; Web Dashboard / Web HMI / Mobile App<br/>
+    Ngày lập hồ sơ: 21/12/2026
+  </p>
+
+  <h2>1. Mục tiêu &amp; Phạm vi kiểm thử</h2>
+  <p>
+    Xây dựng và thực thi kịch bản kiểm thử toàn diện cho cả tình huống vận hành bình thường và tình huống bất thường theo chuẩn <b>Phụ lục 07 INF1203</b>, đảm bảo đạt tối thiểu 85% ca kiểm thử.
+  </p>
+
+  <h2>2. Kết quả thực hiện 5 ca kiểm thử (T01 – T05)</h2>
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 8%;">Mã ca</th>
+        <th style="width: 22%;">Tên ca kiểm thử</th>
+        <th style="width: 28%;">Kịch bản &amp; Thao tác thực hiện</th>
+        <th style="width: 28%;">Kết quả thực tế &amp; Độ trễ</th>
+        <th style="width: 14%;">Đánh giá</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><b>T01</b></td>
+        <td>Luồng cảm biến &amp; Cảnh báo AI</td>
+        <td>
+          ESP32 gửi 4 thông số (Nhiệt độ, Độ ẩm KK, Độ ẩm đất, Ánh sáng) lên Backend; kiểm tra hiển thị trên Web/HMI/Mobile và kích hoạt thông báo đẩy 30 giây khi vượt ngưỡng.
+        </td>
+        <td>
+          Web, HMI và Mobile hiển thị đúng 4 thông số realtime qua <code>/api/v1/sensors/realtime</code> và <code>WS /ws/dashboard</code>; thông báo đẩy hiện đúng 30s kèm 4 chỉ số.<br/>
+          Độ trễ phản hồi: <b>&lt; 1.0 giây</b> (SSE/WS).
+        </td>
+        <td class="pass">ĐẠT (Pass)</td>
+      </tr>
+      <tr>
+        <td><b>T02</b></td>
+        <td>Điều khiển tự động Fuzzy &amp; Camera AI</td>
+        <td>
+          Chuyển thiết bị sang chế độ <code>AUTO</code>, kiểm tra bộ suy diễn Mamdani Fuzzy tự động điều tiết <code>pump-01</code>, <code>fan-01</code> và kiểm tra luồng Camera MJPEG + nhận diện sâu bệnh 5 lớp.
+        </td>
+        <td>
+          Bộ Fuzzy tính toán công suất PWM phù hợp theo ngưỡng Cải bẹ xanh; Camera MJPEG hiển thị trực tiếp trên Web, HMI và Mobile (<code>WebView</code>) kèm chú thích Bounding Box.
+        </td>
+        <td class="pass">ĐẠT (Pass)</td>
+      </tr>
+      <tr>
+        <td><b>T03</b></td>
+        <td>HMI Auto / Manual / E-STOP &amp; Delay 3s</td>
+        <td>
+          Chuyển đổi chế độ <code>AUTO / MANUAL</code> qua <code>POST /api/v1/actions/mode</code>; bấm START/STOP từng thiết bị (<code>pump-01</code>, <code>spray-01</code>, <code>fan-01</code>, <code>servo-01</code>); bấm nút <b>E-STOP KHẨN CẤP</b>.
+        </td>
+        <td>
+          Chuyển chế độ giữ nguyên không bị bật ngược; nút START/STOP có delay an toàn <b>3.0 giây</b>; nút E-STOP ngắt toàn bộ thiết bị ngay lập tức (<b>0s delay</b>) và khóa <code>MANUAL</code>.
+        </td>
+        <td class="pass">ĐẠT (Pass)</td>
+      </tr>
+      <tr>
+        <td><b>T04</b></td>
+        <td>Đồng bộ Web – HMI – Mobile</td>
+        <td>
+          Thực hiện bật/tắt thiết bị từ Mobile (PIN <code>1234</code>) hoặc Web HMI; kiểm tra trạng thái đồng bộ trên Web Dashboard (<code>/environment</code> - Lịch sử Bơm) và các thiết bị còn lại.
+        </td>
+        <td>
+          Trạng thái thiết bị và lịch sử lệnh từ <code>/api/v1/actions/history</code> đồng bộ nhất quán giữa Web, HMI và Mobile; chu kỳ lưu lịch sử 5 phút/lần và xuất CSV hoạt động ổn định.
+        </td>
+        <td class="pass">ĐẠT (Pass)</td>
+      </tr>
+      <tr>
+        <td><b>T05</b></td>
+        <td>Xử lý mất kết nối Backend</td>
+        <td>
+          Ngắt kết nối tới <code>192.168.69.103:8000</code>, mở lại HMI và Mobile để kiểm tra trạng thái an toàn và dữ liệu hiển thị.
+        </td>
+        <td>
+          HMI khởi động tất cả thiết bị ở trạng thái <b>STOP (0%, MANUAL)</b>; Mobile giữ nguyên giá trị <code>--</code> (tuyệt đối không chạy số liệu giả lập); nút Thử lại camera hoạt động đúng.
+        </td>
+        <td class="pass">ĐẠT (Pass)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>3. Tổng hợp chỉ số &amp; Kết luận nghiệm thu</h2>
+  <ul>
+    <li><b>Tỷ lệ ca kiểm thử đạt:</b> <b>5/5 ca đạt (100%)</b> — Vượt tiêu chí chấp nhận tối thiểu 85% của <b>SCRUM-18</b>.</li>
+    <li><b>Kiểm chứng build mã nguồn:</b> <code>web/</code> (<code>npm run build</code> - 0 lỗi), <code>hmi/</code> (<code>npm run build</code> - 0 lỗi), <code>mobile/</code> (<code>npx expo export --platform android</code> - 697 modules, 0 lỗi).</li>
+    <li><b>Kết luận:</b> Hệ thống đáp ứng đầy đủ yêu cầu tích hợp đa phân hệ (ESP32 &ndash; Backend &ndash; Web &ndash; HMI &ndash; Mobile) và đủ điều kiện nghiệm thu theo Phụ lục 07.</li>
+  </ul>
+</body>
+</html>
