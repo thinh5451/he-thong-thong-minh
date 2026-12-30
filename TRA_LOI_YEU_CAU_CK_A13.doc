@@ -1,0 +1,118 @@
+<html xmlns:o="urn:schemas-microsoft-com:office:office"
+xmlns:w="urn:schemas-microsoft-com:office:word"
+xmlns="http://www.w3.org/TR/REC-html40">
+<head>
+<meta charset="utf-8">
+<title>Trả lời yêu cầu CK-A13</title>
+<style>
+@page Section1 { size: A4; margin: 2cm 2cm 2cm 2.5cm; mso-footer: f1; }
+div.Section1 { page: Section1; }
+body, p, h2, h3, li { font-family: "Times New Roman", serif; font-size: 13pt; color: #000000; }
+p { margin: 4pt 0; text-align: justify; line-height: 1.5; }
+h2 { font-weight: bold; text-transform: uppercase; margin: 14pt 0 6pt 0; page-break-after: avoid; }
+h3 { font-weight: bold; margin: 10pt 0 4pt 0; page-break-after: avoid; }
+li { margin: 2pt 0; text-align: justify; line-height: 1.5; }
+.imgbox { border: 1px dashed #1b365d; background: #f4f7fb; padding: 8pt 12pt; margin: 8pt 0; }
+p.MsoFooter { margin: 0; text-align: center; font-family: "Times New Roman", serif; font-size: 13pt; }
+</style>
+</head>
+<body>
+<div class="Section1">
+<p style="text-align:center;font-weight:bold;margin:0 0 8pt 0;">TRẢ LỜI YÊU CẦU ĐỀ THI CUỐI KỲ – MÃ ĐỀ CK-A13</p>
+<p><b>Tên đề tài:</b> Hệ thống chăm sóc cây theo giai đoạn sinh trưởng thông minh (Vườn Cải bẹ xanh)</p>
+<p><b>Học phần:</b> Hệ thống thông minh (INF1203) – <b>Nhóm:</b> Team 4 (<i>vườn thông minh - team4 - ck-a13</i>)</p>
+
+<h2>CÂU 1 (3,0 điểm – CLO1): PHÂN TÍCH BÀI TOÁN VÀ YÊU CẦU</h2>
+<h3>1a. Xác định bài toán, mục tiêu, chức năng, dữ liệu đầu vào / đầu ra (1,50 điểm)</h3>
+<ul>
+  <li><b>Bài toán:</b> Cây Cải bẹ xanh có nhu cầu nước, nhiệt độ, độ ẩm và ánh sáng thay đổi theo 5 giai đoạn sinh trưởng. Hệ thống tưới theo ngưỡng cứng truyền thống dễ gây úng/khô, không phát hiện sớm sâu bệnh và thiếu cơ chế vận hành an toàn.</li>
+  <li><b>Mục tiêu:</b> Xây dựng hệ thống khép kín gồm <b>Bộ não AI (Mamdani Fuzzy Logic + YOLO)</b>, <b>IoT (ESP32-S3)</b>, <b>Web HMI</b>, <b>Backend/MySQL</b>, <b>Web Dashboard</b> và <b>Mobile App</b>.</li>
+  <li><b>Chức năng chính:</b> Thu thập cảm biến (5s/lần) &amp; chụp ảnh lá qua Camera USB; AI nhận diện giai đoạn (<i>giai_doan.pt</i>), sâu bệnh (<i>suc_khoe.pt / best.pt</i>) và suy luận mờ Mamdani xuất PWM/góc Servo; điều khiển Quạt, Bơm 1 (5V), Bơm 2 (12V), Servo 180°; giám sát Web (5173), điều khiển an toàn HMI (5174), theo dõi Mobile (Expo).</li>
+  <li><b>Đầu vào:</b> Nhiệt độ &amp; ẩm KK (AHT20), Ánh sáng (BH1750), Độ ẩm đất (ADC GPIO18), Ảnh Camera USB, Lệnh người dùng (Auto/Manual, Start/Stop, E-STOP).</li>
+  <li><b>Đầu ra:</b> Mức PWM (0–100%) cho Quạt/Bơm 1/Bơm 2, Góc Servo (0–180°), OLED SSD1306, Biểu đồ live, Lịch sử <i>action_history</i> &amp; Cảnh báo SSE.</li>
+</ul>
+<div class="imgbox">
+  <p><b>[VỊ TRÍ CHÈN HÌNH 1.1]</b></p>
+  <p>- <b>Hình cần chèn:</b> Ảnh chụp tổng thể mô hình vườn Cải bẹ xanh vật lý (chậu cây, cảm biến, máy bơm, quạt, servo, camera USB).</p>
+  <p>- <b>Mục đích:</b> Minh họa bối cảnh bài toán và các thiết bị đầu vào/đầu ra thực tế.</p>
+</div>
+
+<h3>1b. Yêu cầu kỹ thuật, ràng buộc phần cứng, phần mềm, an toàn &amp; nghiệm thu (1,50 điểm)</h3>
+<ul>
+  <li><b>Phần cứng:</b> ESP32-S3 DevKit; I2C (SDA=GPIO8, SCL=GPIO9, 100kHz) cho AHT20 (0x38), BH1750 (0x23), OLED (0x3C); L298N cấp nguồn riêng &ge; 5V/2A nối chung GND; Servo 180° (GPIO36).</li>
+  <li><b>Phần mềm:</b> Backend FastAPI + MySQL (9 bảng InnoDB); Web React+Vite (5173), HMI (5174), Mobile Expo SDK 58.</li>
+  <li><b>An toàn &amp; Vận hành:</b> Khởi động trạng thái <b>STOP</b>; nút BOOT (GPIO0) là <b>E-STOP</b> cứng; HMI có <b>delay 3.0s</b> trước khi đóng tải (E-STOP = 0s); hỗ trợ USB Serial 115200 baud không phụ thuộc Internet.</li>
+  <li><b>Nghiệm thu:</b> Đạt tối thiểu 5 ca kiểm thử T01–T05 (Phụ lục 07) trên mô hình vật lý thật.</li>
+</ul>
+
+<h2>CÂU 2 (2,0 điểm – CLO2): LỰA CHỌN VÀ THIẾT KẾ GIẢI PHÁP</h2>
+<h3>2a. So sánh tối thiểu 2 phương án theo 4 tiêu chí &amp; giải trình lựa chọn (1,00 điểm)</h3>
+<ul>
+  <li><b>Phương án 1 (Ngưỡng cứng If-Else):</b> Bật/tắt 0% hoặc 100%, 1 bộ ngưỡng cố định, không có AI thị giác, chi phí thấp.</li>
+  <li><b>Phương án 2 (Mamdani Fuzzy Logic + YOLO theo giai đoạn – Lựa chọn):</b> Điều chỉnh PWM tuyến tính 0–100% và góc Servo mượt mà; tự động đổi luật theo giai đoạn sinh trưởng; phát hiện sâu bệnh qua Camera USB; chạy tốt trên FastAPI cục bộ.</li>
+</ul>
+<h3>2b. Thiết kế kiến trúc, luồng dữ liệu và các phân hệ (1,00 điểm)</h3>
+<p><b>4 tầng:</b> Hiện trường (Cảm biến/Chấp hành/Camera) &rarr; Edge IoT (ESP32-S3) &rarr; Backend/AI/DB (FastAPI + Fuzzy + YOLO + MySQL) &rarr; Ứng dụng (Web 5173, HMI 5174, Mobile).</p>
+<div class="imgbox">
+  <p><b>[VỊ TRÍ CHÈN HÌNH 2.1]</b></p>
+  <p>- <b>Hình cần chèn:</b> Sơ đồ kiến trúc 4 tầng của hệ thống (lấy từ Phụ lục 02 hoặc sơ đồ kiến trúc nhóm tự vẽ).</p>
+  <p>- <b>Chức năng minh họa:</b> Luồng dữ liệu khép kín từ ESP32-S3 &rarr; Backend/AI &rarr; Web/HMI/Mobile.</p>
+</div>
+<div class="imgbox">
+  <p><b>[VỊ TRÍ CHÈN HÌNH 2.2]</b></p>
+  <p>- <b>Hình cần chèn:</b> Sơ đồ nối dây / sơ đồ chân ESP32-S3 Mô hình 2.</p>
+  <p>- <b>Chức năng minh họa:</b> Kết nối phần cứng thực tế (I2C GPIO8/9, Đất GPIO18, L298N, Servo GPIO36).</p>
+</div>
+
+<h2>CÂU 3 (2,0 điểm – CLO3): TRIỂN KHAI VÀ KIỂM THỬ</h2>
+<h3>3a. Xây dựng, tích hợp và vận hành trên mô hình vật lý (1,50 điểm)</h3>
+<ul>
+  <li><b>Phần kế thừa:</b> Khung phần cứng ESP32-S3, cảm biến I2C/ADC từ giữa kỳ.</li>
+  <li><b>Phần phát triển mới:</b> Cấu trúc Feature-Based (be/, fe/web/, fe/hmi/, fe/mobile/); bộ suy luận Mamdani Fuzzy Logic; model giai_doan.pt, suc_khoe.pt; giao thức USB Serial JSON 2 chiều; API &amp; giao diện điều khiển Bơm 2 (12V) và Servo 180°; HMI an toàn (STOP, delay 3s, E-STOP).</li>
+</ul>
+<div class="imgbox">
+  <p><b>[VỊ TRÍ CHÈN HÌNH 3.1]</b></p>
+  <p>- <b>Hình cần chèn:</b> Ảnh chụp thực tế màn hình OLED SSD1306 đang chạy trên mô hình.</p>
+  <p>- <b>Chức năng minh họa:</b> ESP32-S3 đọc cảm biến và hiển thị trạng thái MH2 | USB_SERIAL, GD: vegetative.</p>
+</div>
+<div class="imgbox">
+  <p><b>[VỊ TRÍ CHÈN HÌNH 3.2]</b></p>
+  <p>- <b>Hình cần chèn:</b> Ảnh chụp màn hình <b>Web Dashboard</b> (cổng 5173).</p>
+  <p>- <b>Chức năng minh họa:</b> Biểu đồ cảm biến live, lịch sử bơm, kết quả nhận diện giai đoạn &amp; sâu bệnh từ Camera USB.</p>
+</div>
+<div class="imgbox">
+  <p><b>[VỊ TRÍ CHÈN HÌNH 3.3]</b></p>
+  <p>- <b>Hình cần chèn:</b> Ảnh chụp màn hình <b>Web HMI</b> (cổng 5174).</p>
+  <p>- <b>Chức năng minh họa:</b> Bảng điều khiển Auto/Manual, thanh trượt PWM Quạt/Bơm/Servo, nút E-STOP và đếm ngược delay 3s.</p>
+</div>
+<div class="imgbox">
+  <p><b>[VỊ TRÍ CHÈN HÌNH 3.4]</b></p>
+  <p>- <b>Hình cần chèn:</b> Ảnh chụp màn hình <b>Mobile App</b> (Expo).</p>
+  <p>- <b>Chức năng minh họa:</b> Giám sát thông số, xem Camera MJPEG (WebView) và thông báo cảnh báo.</p>
+</div>
+
+<h3>3b. Kiểm thử, phân tích kết quả và minh chứng vận hành (0,50 điểm)</h3>
+<p>Hoàn thành đủ 5 kịch bản T01–T05 (Phụ lục 07): Luồng cảm biến/AI, Điều khiển tự động &amp; ack, An toàn HMI &amp; E-STOP, Đồng bộ WebSocket/SSE &lt; 1s, Xử lý mất cảm biến/ngắt kết nối.</p>
+
+<h2>CÂU 4 (1,0 điểm – CLO2): TÍNH SÁNG TẠO</h2>
+<ol>
+  <li><b>Cải tiến 1:</b> Tích hợp <b>Servo 180°</b> làm mái che tự động + <b>Bơm 2 (12V)</b> đồng bộ từ Backend API đến Web/HMI/Mobile.</li>
+  <li><b>Cải tiến 2:</b> Cơ chế giao tiếp kép <b>USB Serial + WiFi HTTP</b> &amp; <b>An toàn HMI</b> (khởi động STOP, delay 3s, E-STOP 0s).</li>
+</ol>
+
+<h2>CÂU 5 &amp; CÂU 6 (2,0 điểm – CLO4): HÌNH THỨC BÁO CÁO &amp; QUẢN LÝ JIRA</h2>
+<ul>
+  <li><b>Hình thức:</b> A4, Times New Roman 13pt thống nhất, có trang bìa, mục lục, danh mục bảng/hình, đánh số trang, chú thích bảng/hình và trích dẫn nguồn.</li>
+  <li><b>Jira (httm-team4-cka14.atlassian.net):</b> Quản lý 6 Epics (SCRUM-21 &rarr; SCRUM-26), 40 issues qua 3 Sprint (6 tuần) với phân công rõ ràng cho 3 thành viên (24050130, Hoàng Trịnh Nhật, Đình Trần Văn).</li>
+</ul>
+<div class="imgbox">
+  <p><b>[VỊ TRÍ CHÈN HÌNH 6.1]</b></p>
+  <p>- <b>Hình cần chèn:</b> Ảnh chụp màn hình <b>Jira Board / Backlog</b> của dự án SCRUM.</p>
+  <p>- <b>Chức năng minh họa:</b> Minh chứng tiến độ 3 Sprint, phân công thành viên và trạng thái hoàn thành các task.</p>
+</div>
+</div>
+<div style="mso-element:footer;" id="f1">
+  <p class="MsoFooter">Trang <span style="mso-field-code:'PAGE'"></span></p>
+</div>
+</body>
+</html>

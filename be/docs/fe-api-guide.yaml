@@ -1,0 +1,705 @@
+# ==============================================================================
+# FRONTEND API INTEGRATION GUIDE (YAML)
+# Hệ Thống Giám Sát & Chăm Sóc Cây Theo Giai Đoạn Sinh Trưởng
+# ==============================================================================
+# Mục đích: Tài liệu chi tiết giúp Frontend (FE) lựa chọn đúng API để hiển thị
+# lên Web UI (KPI cards, biểu đồ, bảng điều khiển, camera USB, WebSocket/SSE).
+# OpenAPI spec đầy đủ (machine-readable): docs/openapi.yaml
+# Swagger UI khi chạy backend: http://localhost:8000/docs
+
+meta:
+  project: Smart Plant Care AI Backend
+  version: "1.0.0"
+  base_url_http: "http://localhost:8000"
+  base_url_ws: "ws://localhost:8000"
+  api_prefix: "/api/v1"
+  default_device_code: "esp32-node-01"
+  growth_stages:
+    - code: germination
+      name_vi: "Nảy mầm"
+    - code: seedling
+      name_vi: "Cây con"
+    - code: vegetative
+      name_vi: "Sinh trưởng thân lá"
+    - code: flowering
+      name_vi: "Ra hoa"
+    - code: fruiting
+      name_vi: "Đậu quả / Thu hoạch"
+  cors:
+    enabled: true
+    allow_origins: ["*"]
+  auth_note_for_fe: >
+    Các API dành cho Web Frontend hiện KHÔNG yêu cầu header xác thực.
+    Header X-Device-Key chỉ dùng cho thiết bị ESP32 khi gửi telemetry hoặc ack lệnh.
+
+# ==============================================================================
+# 1. MA TRẬN LỰA CHỌN API THEO TÍNH NĂNG WEB UI (FE DECISION MATRIX)
+# ==============================================================================
+fe_selection_matrix:
+  - ui_module: "Thẻ thông số môi trường realtime (Nhiệt độ, Độ ẩm KK, Ánh sáng, Độ ẩm đất)"
+    recommended_primary:
+      endpoint: "GET /api/v1/sensors/realtime"
+      mode: "SSE (Server-Sent Events) qua EventSource hoặc ?stream=true"
+      why: >
+        Trả phẳng 4 thông số môi trường kèm đơn vị (units), ngưỡng tối ưu theo giai đoạn
+        (optimal_ranges), trạng thái tươi dữ liệu (is_realtime, age_seconds) và tự động đẩy
+        bản ghi mới ngay lập tức khi ESP32 gửi lên (không cần polling liên tục).
+    alternatives:
+      - endpoint: "GET /api/v1/sensors/realtime"
+        mode: "JSON snapshot (gọi HTTP GET bình thường)"
+        when_to_use: "Dùng khi load trang lần đầu (SSR/initial fetch) hoặc khi cần polling theo chu kỳ."
+      - endpoint: "WS /ws/dashboard"
+        mode: "WebSocket (event: telemetry)"
+        when_to_use: "Dùng nếu FE muốn mở 1 kết nối WebSocket duy nhất nhận cả cảm biến, lịch sử bơm/quạt và kết quả camera AI."
+      - endpoint: "GET /api/v1/sensors/latest"
+        mode: "JSON snapshot (cũ)"
+        when_to_use: "Chỉ dùng để tương thích ngược nếu code cũ đang đọc object lồng `reading`."
+
+  - ui_module: "Biểu đồ đường (Line/Area Chart) & Bảng lịch sử cảm biến"
+    recommended_primary:
+      endpoint: "GET /api/v1/sensors/readings"
+      mode: "HTTP GET JSON"
+      why: "Lấy tối đa 500 bản ghi gần nhất theo device_code để vẽ biểu đồ xu hướng theo thời gian."
+
+  - ui_module: "Điều khiển Quạt & 2 Máy bơm + Nhận biết trạng thái & cường độ (PWM %)"
+    recommended_primary:
+      - endpoint: "POST /api/v1/actions/control"
+        why: "Bật/tắt và chỉnh cường độ (0-100%) cho quạt (fan), máy bơm 1 (pump_1) và máy bơm 2 (pump_2) riêng lẻ hoặc đồng thời."
+      - endpoint: "POST /api/v1/actions/emergency-stop"
+        why: "Nút E-STOP KHẨN CẤP: hủy các lệnh đang chờ delay, tắt ngay lập tức toàn bộ quạt & máy bơm (0s delay) và khóa chế độ manual."
+      - endpoint: "GET /api/v1/actions/status"
+        why: "Xem trạng thái đang mở/tắt (is_on, state) và cường độ (intensity %, pwm_duty 0-255) của quạt và 2 máy bơm (hỗ trợ JSON hoặc SSE realtime)."
+      - endpoint: "POST /api/v1/actions/trigger"
+        why: "Bật/tắt nhanh 1 thiết bị bất kỳ (pump, pump_1, pump_2, fan, grow_light, mister) kèm intensity."
+      - endpoint: "GET /api/v1/actions/history"
+        why: "Hiển thị lịch sử cả AI tự động (`ai_auto`) lẫn thao tác thủ công (`manual`)."
+      - endpoint: "WS /ws/dashboard"
+        why: "Nhận event `action_history` và `actuator_status` realtime khi trạng thái bật/tắt hoặc cường độ thay đổi."
+
+  - ui_module: "Live Video Camera USB ngoài & Phân tích bệnh lá AI"
+    recommended_primary:
+      - endpoint: "GET /api/v1/camera/usb/devices"
+        why: "Quét danh sách camera USB gắn ngoài (`camera_index >= 1`, tự loại bỏ cam mặc định `0`)."
+      - endpoint: "GET /api/v1/camera/usb/stream"
+        why: "Gắn trực tiếp vào `<img src='...'>` để xem stream MJPEG realtime."
+      - endpoint: "GET /api/v1/camera/usb/ai-stream"
+        why: "Stream MJPEG có vẽ khung nhận diện giai đoạn (`giai_doan.pt`) và bệnh lá (`suc_khoe.pt`) trực tiếp trên video."
+      - endpoint: "POST /api/v1/camera/usb/capture"
+        why: "Chụp 1 frame từ camera USB, chạy AI (HSV + `giai_doan.pt` + `suc_khoe.pt`), lưu DB và trả kết quả sức khỏe lá."
+      - endpoint: "GET /api/v1/camera/captures"
+        why: "Lấy danh sách ảnh đã chụp & kết quả AI cho thư viện ảnh (Gallery), ảnh lấy qua `/captures/{image_path}`."
+
+  - ui_module: "Giám sát thời gian thực bằng AI (Care AI + Anomaly AI + Vision AI + Giả lập)"
+    recommended_primary:
+      - endpoint: "GET /api/v1/ai/realtime"
+        mode: "SSE (EventSource, event: ai_monitoring) hoặc JSON Snapshot"
+        why: "Tổng hợp trạng thái AI toàn diện theo thời gian thực (overall_status, overall_score, care_ai, vision_ai, recommendations)."
+      - endpoint: "POST /api/v1/ai/predict"
+        mode: "HTTP POST JSON"
+        why: "Chạy thử dự đoán AI theo thông số giả lập cho tab 'Bộ não AI Fuzzy & Giả lập'."
+      - endpoint: "POST /api/v1/ai/vision/scan"
+        mode: "HTTP POST JSON"
+        why: "Quét ảnh Vision AI tức thời từ camera USB ngoài và đẩy kết quả realtime."
+
+  - ui_module: "Đẩy & hiển thị Cảnh báo vượt ngưỡng / Bệnh lá AI"
+    recommended_primary:
+      - endpoint: "GET /api/v1/alerts/stream"
+        mode: "SSE (EventSource, event: alert)"
+        why: "Đẩy cảnh báo tức thời khi nhiệt độ, độ ẩm KK, ánh sáng, độ ẩm đất VƯỢT NGƯỠNG / CẬN hoặc Camera AI phát hiện bệnh lá (chi tiết xem docs/warning-api-guide.yaml)."
+      - endpoint: "GET /api/v1/alerts"
+        mode: "HTTP GET JSON"
+        why: "Lấy snapshot cảnh báo đang kích hoạt và lịch sử cảnh báo khi mở trang."
+
+  - ui_module: "Thanh trạng thái kết nối Backend & MySQL"
+    recommended_primary:
+      endpoint: "GET /api/v1/health"
+      why: "Kiểm tra nhanh API sống và MySQL đã kết nối."
+
+# ==============================================================================
+# 2. CHI TIẾT CÁC API DÀNH CHO FRONTEND
+# ==============================================================================
+frontend_endpoints:
+
+  # ----------------------------------------------------------------------------
+  # A. HEALTH
+  # ----------------------------------------------------------------------------
+  - id: health_check
+    group: Health
+    method: GET
+    path: /api/v1/health
+    summary: "Kiểm tra sức khỏe Backend và kết nối Database"
+    recommended_for_ui:
+      - "Status badge (Online/Offline) trên Header"
+    auth_required: false
+    response_200:
+      content_type: application/json
+      example:
+        status: "ok"
+        app: "Smart Plant Care AI Backend"
+        database: "connected"
+
+  # ----------------------------------------------------------------------------
+  # B. SENSORS (THÔNG SỐ MÔI TRƯỜNG REALTIME & LỊCH SỬ)
+  # ----------------------------------------------------------------------------
+  - id: sensors_realtime
+    group: Sensors
+    method: GET
+    path: /api/v1/sensors/realtime
+    summary: "Lấy thông số môi trường realtime (Nhiệt độ, Độ ẩm KK, Ánh sáng, Độ ẩm đất)"
+    recommended_for_ui:
+      - "4 KPI Cards / Gauges chính trên Dashboard"
+      - "Thanh cảnh báo vượt ngưỡng tối ưu theo giai đoạn sinh trưởng"
+    auth_required: false
+    supports_modes:
+      - mode: "JSON Snapshot"
+        trigger: "Gọi GET bình thường (hoặc `?stream=false`)"
+      - mode: "SSE Live Stream (text/event-stream)"
+        trigger: "Dùng `EventSource` (gửi header `Accept: text/event-stream`) hoặc truyền `?stream=true`"
+    query_params:
+      - name: device_code
+        type: string
+        required: false
+        default: "esp32-node-01"
+        description: "Mã thiết bị ESP32 cần lấy thông số."
+      - name: stream
+        type: boolean | null
+        required: false
+        default: null
+        description: "true = bật SSE stream; false = trả JSON 1 lần; null = tự nhận diện qua header Accept."
+      - name: stale_after_sec
+        type: number
+        required: false
+        default: 60.0
+        range: "5.0 .. 3600.0"
+        description: "Số giây tối đa kể từ lần đo cuối để cờ `is_realtime` là `true`."
+      - name: heartbeat_sec
+        type: number
+        required: false
+        default: 15.0
+        range: "1.0 .. 60.0"
+        description: "Chu kỳ gửi comment `: keepalive` khi giữ kết nối SSE."
+      - name: max_events
+        type: integer | null
+        required: false
+        default: null
+        range: "1 .. 1000"
+        description: "Giới hạn số event SSE (để trống nếu stream liên tục)."
+    response_200_json:
+      content_type: application/json
+      fields:
+        device_code: "string - Mã thiết bị"
+        is_online: "boolean - Thiết bị đang online"
+        has_data: "boolean - Đã có dữ liệu đo hay chưa"
+        is_realtime: "boolean - true nếu thiết bị online và age_seconds <= stale_after_sec"
+        temperature: "number | null - Nhiệt độ không khí (°C)"
+        air_humidity: "number | null - Độ ẩm không khí (%)"
+        light_intensity: "number | null - Cường độ ánh sáng (lux)"
+        soil_moisture: "number | null - Độ ẩm đất (%)"
+        soil_raw_adc: "integer | null - Giá trị ADC thô cảm biến đất (0-4095)"
+        light_raw_adc: "integer | null - Giá trị ADC thô ánh sáng (nếu có)"
+        units: "object - Đơn vị đo của 4 thông số"
+        is_anomaly: "boolean - Cảnh báo cảm biến lỗi / nhảy vọt bất thường"
+        anomaly_reason: "string | null - Lý do bất thường"
+        plant_id: "integer | null"
+        plant_name: "string | null"
+        stage_code: "string | null - germination | seedling | vegetative | flowering | fruiting"
+        stage_name: "string | null"
+        optimal_ranges: "object | null - Ngưỡng min/max tối ưu theo giai đoạn hiện tại của cây"
+        recorded_at: "datetime | null (UTC naive ISO)"
+        last_seen_at: "datetime | null (UTC naive ISO)"
+        age_seconds: "number | null - Độ trễ (giây) từ lúc đo đến hiện tại"
+        server_time: "datetime (UTC naive ISO)"
+      example:
+        device_code: "esp32-node-01"
+        is_online: true
+        has_data: true
+        is_realtime: true
+        temperature: 28.6
+        air_humidity: 64.5
+        light_intensity: 520.0
+        soil_moisture: 61.0
+        soil_raw_adc: 1820
+        light_raw_adc: null
+        units:
+          temperature: "°C"
+          air_humidity: "%"
+          light_intensity: "lux"
+          soil_moisture: "%"
+        is_anomaly: false
+        anomaly_reason: null
+        plant_id: 1
+        plant_name: "Cà chua bi #1"
+        stage_code: "vegetative"
+        stage_name: "Sinh trưởng thân lá"
+        optimal_ranges:
+          temperature: { min: 20.0, max: 30.0, unit: "°C" }
+          air_humidity: { min: 60.0, max: 75.0, unit: "%" }
+          light_intensity: { min: 450.0, max: 900.0, unit: "lux" }
+          soil_moisture: { min: 55.0, max: 75.0, unit: "%" }
+        recorded_at: "2026-12-09T07:45:00.123456"
+        last_seen_at: "2026-12-09T07:45:00.123456"
+        age_seconds: 0.42
+        server_time: "2026-12-09T07:45:00.543456"
+    response_200_sse:
+      content_type: text/event-stream
+      event_name: "environment"
+      note: "Payload bên trong `data:` có cấu trúc giống hệt `response_200_json`."
+    response_404:
+      description: "Không tìm thấy device_code."
+    fe_snippet_js: |
+      // Cách 1: Realtime SSE bằng EventSource (khuyên dùng)
+      const es = new EventSource("http://localhost:8000/api/v1/sensors/realtime?device_code=esp32-node-01");
+      es.addEventListener("environment", (e) => {
+        const env = JSON.parse(e.data);
+        // env.temperature, env.air_humidity, env.light_intensity, env.soil_moisture
+      });
+
+      // Cách 2: Lấy JSON 1 lần
+      const res = await fetch("http://localhost:8000/api/v1/sensors/realtime?device_code=esp32-node-01");
+      const snapshot = await res.json();
+
+  - id: sensors_latest
+    group: Sensors
+    method: GET
+    path: /api/v1/sensors/latest
+    summary: "Lấy bản ghi cảm biến mới nhất (format cũ có object lồng `reading`)"
+    recommended_for_ui:
+      - "Fallback tương thích nếu không cần optimal_ranges hoặc SSE"
+    auth_required: false
+    query_params:
+      - name: device_code
+        type: string
+        required: false
+        default: "esp32-node-01"
+    response_200:
+      content_type: application/json
+      example:
+        reading:
+          id: 12
+          device_id: 1
+          plant_id: 1
+          soil_moisture: 61.0
+          temperature: 28.6
+          air_humidity: 64.5
+          light_intensity: 520.0
+          soil_raw_adc: 1820
+          light_raw_adc: null
+          is_anomaly: false
+          anomaly_reason: null
+          recorded_at: "2026-12-09T07:45:00"
+        device_code: "esp32-node-01"
+        is_online: true
+        plant_id: 1
+        plant_name: "Cà chua bi #1"
+        stage_code: "vegetative"
+        stage_name: "Sinh trưởng thân lá"
+
+  - id: sensors_readings
+    group: Sensors
+    method: GET
+    path: /api/v1/sensors/readings
+    summary: "Lấy lịch sử các lần đo cảm biến"
+    recommended_for_ui:
+      - "Biểu đồ lịch sử 4 thông số theo thời gian"
+      - "Bảng log số đo cảm biến"
+    auth_required: false
+    query_params:
+      - name: device_code
+        type: string | null
+        required: false
+        default: null
+        description: "Lọc theo thiết bị (để trống nếu lấy tất cả)."
+      - name: limit
+        type: integer
+        required: false
+        default: 50
+        range: "1 .. 500"
+    note_ordering: "Backend trả về mới nhất trước (DESC theo recorded_at). Nếu vẽ biểu đồ trái->phải, FE nhớ `.reverse()` mảng."
+    response_200:
+      content_type: application/json
+      type: array
+      item_schema: SensorReadingOut
+
+  # ----------------------------------------------------------------------------
+  # C. ACTIONS & HISTORY (ĐIỀU KHIỂN QUẠT, 2 MÁY BƠM & TRẠNG THÁI / LỊCH SỬ)
+  # ----------------------------------------------------------------------------
+  - id: actions_control
+    group: Actions & History
+    method: POST
+    path: /api/v1/actions/control
+    summary: "Bật/tắt và chỉnh cường độ (%) cho quạt (fan) và 2 máy bơm (pump_1, pump_2)"
+    recommended_for_ui:
+      - "Bảng điều khiển chính: Switch bật/tắt + Slider cường độ (0-100%) cho Quạt, Bơm 1, Bơm 2"
+      - "Nút bật đồng thời quạt và 2 máy bơm"
+    auth_required: false
+    request_body:
+      content_type: application/json
+      fields:
+        device_code: "string (default: 'esp32-node-01')"
+        fan: "object | null - { action: 'on'|'off', intensity: 1..100 (optional), duration_sec: 1..120 (optional) }"
+        pump_1: "object | null - { action: 'on'|'off', intensity: 1..100 (optional), duration_sec: 1..120 (optional) }"
+        pump_2: "object | null - { action: 'on'|'off', intensity: 1..100 (optional), duration_sec: 1..120 (optional) }"
+        mode: "enum: manual | auto_ai | null"
+        delay_sec: "number | null (0..60s, mặc định 3.0s; truyền 0 cho E-STOP)"
+        reason: "string | null"
+      example:
+        device_code: "esp32-node-01"
+        fan: { action: "on", intensity: 75 }
+        pump_1: { action: "on", intensity: 90, duration_sec: 10 }
+        pump_2: { action: "on", intensity: 60, duration_sec: 8 }
+        reason: "Bật quạt và 2 máy bơm từ Web"
+    response_201:
+      content_type: application/json
+      description: "Trả về danh sách lệnh đã tạo (`commands`) và trạng thái mới nhất (`status`)."
+
+  - id: actions_status
+    group: Actions & History
+    method: GET
+    path: /api/v1/actions/status
+    summary: "Nhận biết trạng thái quạt và 2 máy bơm đang mở hay tắt cùng cường độ (%)"
+    recommended_for_ui:
+      - "Badge trạng thái ON/OFF và thanh hiển thị cường độ (%) của Quạt, Bơm 1, Bơm 2"
+    auth_required: false
+    supports_modes:
+      - mode: "JSON Snapshot"
+        trigger: "Gọi GET bình thường"
+      - mode: "SSE Live Stream (text/event-stream)"
+        trigger: "Dùng `EventSource` hoặc truyền `?stream=true` (event: `actuator_status`)"
+    query_params:
+      - name: device_code
+        type: string
+        required: false
+        default: "esp32-node-01"
+      - name: stream
+        type: boolean | null
+        required: false
+        default: null
+    response_200_json:
+      content_type: application/json
+      example:
+        device_code: "esp32-node-01"
+        is_online: true
+        fan:
+          actuator: "fan"
+          label: "Quạt làm mát"
+          is_on: true
+          state: "on"
+          intensity: 75
+          intensity_unit: "%"
+          pwm_duty: 191
+          duration_sec: null
+          remaining_sec: null
+          source: "manual"
+          command_status: "pending"
+        pump_1:
+          actuator: "pump_1"
+          label: "Máy bơm 1"
+          is_on: true
+          state: "on"
+          intensity: 90
+          intensity_unit: "%"
+          pwm_duty: 230
+          duration_sec: 10
+          remaining_sec: 9.8
+          source: "manual"
+          command_status: "pending"
+        pump_2:
+          actuator: "pump_2"
+          label: "Máy bơm 2"
+          is_on: false
+          state: "off"
+          intensity: 0
+          intensity_unit: "%"
+          pwm_duty: 0
+          duration_sec: null
+          remaining_sec: null
+          source: "default"
+          command_status: null
+
+  - id: actions_trigger
+    group: Actions & History
+    method: POST
+    path: /api/v1/actions/trigger
+    summary: "Kích hoạt bật/tắt 1 cơ cấu chấp hành từ Web UI"
+    recommended_for_ui:
+      - "Các nút Switch / Button điều khiển đơn lẻ Bơm, Bơm 1, Bơm 2, Quạt, Đèn, Phun sương"
+    auth_required: false
+    request_body:
+      content_type: application/json
+      fields:
+        device_code: "string (default: 'esp32-node-01', 2..64 ký tự)"
+        actuator: "enum: pump | pump_1 | pump_2 | fan | grow_light | mister (bắt buộc)"
+        action: "enum: on | off (bắt buộc)"
+        intensity: "integer | null (0..100%, mặc định 100% khi bật, 0% khi tắt)"
+        duration_sec: "integer | null (1..120, thường dùng cho pump)"
+        reason: "string | null (tối đa 255 ký tự)"
+      example:
+        device_code: "esp32-node-01"
+        actuator: "pump_1"
+        action: "on"
+        intensity: 80
+        duration_sec: 8
+        reason: "Tưới bổ sung từ giao diện Web"
+    response_201:
+      content_type: application/json
+      example:
+        id: 15
+        device_id: 1
+        device_code: "esp32-node-01"
+        plant_id: 1
+        actuator: "pump_1"
+        action: "on"
+        intensity: 80
+        pwm_duty: 204
+        duration_sec: 8
+        source: "manual"
+        status: "pending"
+        reason: "Tưới bổ sung từ giao diện Web"
+        ack_message: null
+        created_at: "2026-12-09T07:46:10"
+        acked_at: null
+
+  - id: actions_mode
+    group: Actions & History
+    method: POST
+    path: /api/v1/actions/mode
+    summary: "Chuyển chế độ MANUAL / AUTO (auto_ai) từ Web HMI"
+    recommended_for_ui:
+      - "Nút chuyển AUTO / MANUAL trên thanh điều khiển HMI"
+    auth_required: false
+    notes:
+      - "Backend khởi động ở chế độ `manual` + `AI_AUTO_CONTROL_ENABLED=false` để máy bơm không tự bật ngoài ý muốn."
+      - "Khi điều khiển ở chế độ `manual` (qua `/actions/control` hoặc `/actions/trigger`), delay mặc định là `3.0` giây."
+    request_body:
+      content_type: application/json
+      fields:
+        device_code: "string (default: 'esp32-node-01')"
+        mode: "enum: manual | auto | auto_ai (bắt buộc)"
+        reason: "string | null"
+    response_200:
+      content_type: application/json
+      example:
+        device_code: "esp32-node-01"
+        plant_id: 1
+        care_mode: "manual"
+        ai_auto_control_enabled: false
+        control_delay_seconds: 3.0
+        cancelled_pending_count: 0
+        message: "Đã chuyển sang chế độ MANUAL (delay điều khiển 3.0s)."
+
+  - id: actions_history
+    group: Actions & History
+    method: GET
+    path: /api/v1/actions/history
+    summary: "Lấy lịch sử toàn bộ lệnh điều khiển (AI tự động & Thủ công)"
+    recommended_for_ui:
+      - "Bảng Activity Log / Lịch sử tưới nước & bật quạt"
+    auth_required: false
+    query_params:
+      - name: device_code
+        type: string | null
+        required: false
+        default: null
+      - name: actuator
+        type: string | null
+        required: false
+        default: null
+        allowed_values: [pump, fan, grow_light, mister]
+      - name: limit
+        type: integer
+        required: false
+        default: 50
+        range: "1 .. 500"
+    response_200:
+      content_type: application/json
+      type: array
+      fields_note:
+        source: "ai_auto | manual | schedule"
+        status: "pending | sent | acked | failed | expired"
+
+  # ----------------------------------------------------------------------------
+  # D. USB CAMERA & VISION AI
+  # ----------------------------------------------------------------------------
+  - id: camera_usb_devices
+    group: USB Camera & Vision AI
+    method: GET
+    path: /api/v1/camera/usb/devices
+    summary: "Liệt kê các camera USB gắn ngoài (index >= 1)"
+    recommended_for_ui:
+      - "Dropdown chọn Camera USB trên màn hình Giám sát hình ảnh"
+    auth_required: false
+    important_note: "Backend LUÔN chặn camera mặc định của laptop (index 0)."
+    query_params:
+      - name: max_scan
+        type: integer
+        required: false
+        default: 5
+        range: "1 .. 10"
+    response_200:
+      content_type: application/json
+      example:
+        - camera_index: 1
+          name: "USB External Camera #1"
+          width: 640
+          height: 480
+          backend: "DSHOW"
+
+  - id: camera_usb_stream
+    group: USB Camera & Vision AI
+    method: GET
+    path: /api/v1/camera/usb/stream
+    summary: "Stream video MJPEG trực tiếp từ camera USB ngoài"
+    recommended_for_ui:
+      - "Khung xem Live Camera trên Web bằng thẻ <img>"
+    auth_required: false
+    query_params:
+      - name: camera_index
+        type: integer | null
+        required: false
+        default: 1
+        description: "Phải >= 1. Truyền 0 sẽ bị trả lỗi HTTP 400."
+      - name: fps
+        type: number
+        required: false
+        default: 12.0
+        range: "1.0 .. 30.0"
+    response_200:
+      content_type: "multipart/x-mixed-replace; boundary=frame"
+    fe_snippet_html: |
+      <img src="http://localhost:8000/api/v1/camera/usb/stream?camera_index=1&fps=12" alt="Live USB Camera" />
+
+  - id: camera_usb_capture
+    group: USB Camera & Vision AI
+    method: POST
+    path: /api/v1/camera/usb/capture
+    summary: "Chụp ảnh từ camera USB ngoài, phân tích AI (HSV + giai_doan.pt + suc_khoe.pt) & lưu DB"
+    recommended_for_ui:
+      - "Nút 'Chụp & Phân tích AI' trên màn hình Camera"
+    auth_required: false
+    query_params:
+      - name: device_code
+        type: string
+        required: false
+        default: "esp32-node-01"
+      - name: camera_index
+        type: integer | null
+        required: false
+        default: 1
+        description: "Phải >= 1. Truyền 0 sẽ bị trả lỗi HTTP 400."
+    response_200:
+      content_type: application/json
+      example:
+        capture_id: 5
+        image_path: "esp32-node-01/20261209_144000_ab12cd34.jpg"
+        image_url: "/captures/esp32-node-01/20261209_144000_ab12cd34.jpg"
+        camera_source: "usb_external"
+        camera_index: 1
+        predicted_stage: "vegetative"
+        stage_confidence: 0.86
+        health_status: "healthy"
+        health_score: 92.5
+        green_ratio: 0.78
+        yellow_ratio: 0.04
+        brown_ratio: 0.01
+        canopy_coverage: 0.54
+        backend_engine: "yolov8+hsv"
+        ai_summary: "Tán lá xanh khỏe mạnh..."
+
+  - id: camera_captures
+    group: USB Camera & Vision AI
+    method: GET
+    path: /api/v1/camera/captures
+    summary: "Lấy lịch sử ảnh đã chụp và kết quả phân tích AI"
+    recommended_for_ui:
+      - "Thư viện ảnh (Gallery) và lịch sử chẩn đoán bệnh lá"
+    auth_required: false
+    query_params:
+      - name: device_code
+        type: string | null
+        required: false
+        default: null
+      - name: limit
+        type: integer
+        required: false
+        default: 20
+        range: "1 .. 200"
+    note_image_url: >
+      Mỗi item trả về `image_path` (vd: `esp32-node-01/xxx.jpg`).
+      Để hiển thị ảnh trên Web, ghép thành: `http://localhost:8000/captures/${item.image_path}`.
+
+# ==============================================================================
+# 3. WEBSOCKET & STATIC FILES CHO FRONTEND
+# ==============================================================================
+websockets:
+  - id: ws_dashboard
+    url: "ws://localhost:8000/ws/dashboard"
+    audience: frontend
+    summary: "Kênh WebSocket tổng hợp nhận sự kiện realtime cho toàn bộ Dashboard"
+    server_events:
+      - event: telemetry
+        description: "Phát mỗi khi ESP32 gửi số đo mới (qua HTTP POST, WS hoặc MQTT)."
+        payload_example:
+          event: "telemetry"
+          data:
+            device_code: "esp32-node-01"
+            plant_id: 1
+            soil_moisture: 61.0
+            temperature: 28.6
+            air_humidity: 64.5
+            light_intensity: 520.0
+            stage_code: "vegetative"
+            is_anomaly: false
+            anomaly_reason: null
+            ai_summary: "Giai đoạn vegetative: ..."
+            commands: []
+      - event: action_history
+        description: "Phát khi có lệnh mới (AI hoặc thủ công) hoặc khi ESP32 ack lệnh."
+        payload_example:
+          event: "action_history"
+          data:
+            id: 15
+            device_code: "esp32-node-01"
+            actuator: "pump"
+            action: "on"
+            duration_sec: 8
+            source: "manual"
+            status: "acked"
+            reason: "Tưới bổ sung từ giao diện Web"
+            created_at: "2026-12-09T07:46:10"
+      - event: camera_analysis
+        description: "Phát sau khi chụp ảnh và phân tích AI qua /api/v1/camera/usb/capture."
+        payload_example:
+          event: "camera_analysis"
+          data:
+            device_code: "esp32-node-01"
+            capture_id: 5
+            image_url: "/captures/esp32-node-01/20261209_144000_ab12cd34.jpg"
+            predicted_stage: "vegetative"
+            health_status: "healthy"
+            health_score: 92.5
+
+static_files:
+  - path: "/captures/{image_path}"
+    full_url_example: "http://localhost:8000/captures/esp32-node-01/usb_cam_1.jpg"
+    description: "Phục vụ file ảnh tĩnh đã chụp từ thư mục storage/captures/."
+
+# ==============================================================================
+# 4. CÁC API CHỈ DÀNH CHO PHẦN CỨNG ESP32 (FE KHÔNG CẦN GỌI)
+# ==============================================================================
+esp32_only_endpoints:
+  - method: POST
+    path: /api/v1/sensors/telemetry
+    auth: "Header X-Device-Key"
+    purpose: "ESP32 gửi số đo cảm biến lên server và nhận lệnh điều khiển."
+  - method: GET
+    path: /api/v1/actions/pending/{device_code}
+    auth: "Header X-Device-Key"
+    purpose: "ESP32 poll các lệnh đang chờ thực thi."
+  - method: POST
+    path: /api/v1/actions/{command_id}/ack
+    auth: "Header X-Device-Code + Header X-Device-Key"
+    purpose: "ESP32 xác nhận đã bật/tắt bơm hoặc quạt thành công."
+  - protocol: WebSocket
+    path: /ws/esp32/{device_code}
+    auth: "Query ?api_key=..."
+    purpose: "Kênh WebSocket 2 chiều giữa ESP32 và Backend."

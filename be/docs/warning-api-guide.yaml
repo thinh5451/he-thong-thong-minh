@@ -1,0 +1,215 @@
+# ==============================================================================
+# ALERTS & REALTIME NOTIFICATION PUSH API GUIDE (YAML)
+# Tài liệu API đẩy thông báo cảnh báo cho AgriSense Web HMI
+# ==============================================================================
+meta:
+  project: Smart Plant Care AI Backend
+  version: "1.2.0"
+  updated_at: "2026-12-10"
+  base_url_http: "http://localhost:8000"
+  base_url_ws: "ws://localhost:8000"
+  default_device_code: "esp32-node-01"
+
+# ==============================================================================
+# 1. TỔNG QUAN CÁC LOẠI CẢNH BÁO & MỨC ĐỘ (SEVERITY / STATUS)
+# ==============================================================================
+alert_taxonomy:
+  severities:
+    - level: critical
+      ui_badge: "Đỏ - Khẩn cấp"
+      meaning: "Thông số vượt ngưỡng tối ưu (`VƯỢT NGƯỠNG`), cảm biến bất thường (`BẤT THƯỜNG`), hoặc Camera AI phát hiện bệnh lá (`disease_risk`)."
+    - level: warning
+      ui_badge: "Vàng/Cam - Cảnh báo"
+      meaning: "Thông số sát biên ngưỡng 10% (`CẬN`), thiếu dinh dưỡng (`nutrient_deficiency`), hoặc thiết bị báo lỗi thực thi lệnh (`command_failed`)."
+    - level: info
+      ui_badge: "Xanh - Thông tin"
+      meaning: "Gợi ý chuyển giai đoạn sinh trưởng (`stage_suggestion`) hoặc nhật ký thao tác chăm sóc."
+
+  event_types:
+    - event_type: threshold_exceeded
+      status_label: "VƯỢT NGƯỠNG"
+      trigger: "Nhiệt độ / Độ ẩm KK / Ánh sáng / Độ ẩm đất nằm ngoài khoảng [min, max] của giai đoạn cây hiện tại."
+    - event_type: threshold_warning
+      status_label: "CẬN"
+      trigger: "Thông số nằm trong vùng sát biên 10% của khoảng [min, max]."
+    - event_type: sensor_anomaly
+      status_label: "BẤT THƯỜNG"
+      trigger: "Giá trị cảm biến ngoài dải vật lý hoặc nhảy vọt đột ngột (AI SensorAnomalyDetector)."
+    - event_type: vision_health_alert
+      status_label: "NGUY HIỂM / CẢNH BÁO"
+      trigger: "Camera AI (YOLOv8 + HSV) phát hiện nguy cơ bệnh lá hoặc thiếu dinh dưỡng."
+    - event_type: command_failed
+      status_label: "CẢNH BÁO"
+      trigger: "ESP32 phản hồi `status='failed'` khi thực thi lệnh bật/tắt quạt hoặc bơm."
+    - event_type: emergency_stop
+      status_label: "NGUY HIỂM"
+      trigger: "Người dùng bấm nút E-STOP KHẨN CẤP (`POST /api/v1/actions/emergency-stop`)."
+    - event_type: stage_suggestion
+      status_label: "THÔNG TIN"
+      trigger: "Camera AI phát hiện cây có dấu hiệu chuyển sang giai đoạn sinh trưởng mới."
+
+# ==============================================================================
+# 2. CHI TIẾT CÁC API ĐẨY & LẤY THÔNG BÁO CẢNH BÁO
+# ==============================================================================
+alert_endpoints:
+
+  - id: alerts_sse_stream
+    method: GET
+    path: /api/v1/alerts/stream
+    protocol: "SSE (Server-Sent Events - text/event-stream)"
+    summary: "Luồng SSE đẩy thông báo cảnh báo realtime ngay lập tức lên Web HMI"
+    recommended_for_ui:
+      - "Toast / Banner thông báo cảnh báo nhảy realtime trên đầu trang HMI"
+      - "Badge đếm số cảnh báo (`counts.critical`, `counts.warning`, `counts.total_active`)"
+      - "Panel 'Nhật ký Thao tác & Cảnh báo HMI'"
+    auth_required: false
+    query_params:
+      - name: device_code
+        type: string
+        required: false
+        default: "esp32-node-01"
+      - name: severity
+        type: "string | null"
+        required: false
+        default: null
+        allowed_values: [info, warning, critical]
+        description: "Lọc chỉ nhận các cảnh báo theo mức độ (vd: `critical`)."
+      - name: heartbeat_sec
+        type: number
+        required: false
+        default: 15.0
+        range: "1.0 .. 60.0"
+      - name: max_events
+        type: "integer | null"
+        required: false
+        default: null
+        range: "1 .. 1000"
+    event_name: alert
+    response_200_sse_data_example:
+      device_code: "esp32-node-01"
+      active_alerts:
+        - id: "threshold-esp32-node-01-air_humidity"
+          device_code: "esp32-node-01"
+          plant_id: 1
+          event_type: "threshold_exceeded"
+          severity: "critical"
+          metric: "air_humidity"
+          status_label: "VƯỢT NGƯỠNG"
+          current_value: 43.4
+          min_threshold: 60.0
+          max_threshold: 75.0
+          unit: "%"
+          title: "Độ ẩm không khí vượt ngưỡng"
+          message: "Độ ẩm không khí hiện tại 43.4% thấp hơn ngưỡng tối ưu (60.0–75.0%, giai đoạn vegetative)."
+          created_at: "2026-12-10T02:16:00"
+        - id: "warning-esp32-node-01-soil_moisture"
+          device_code: "esp32-node-01"
+          plant_id: 1
+          event_type: "threshold_warning"
+          severity: "warning"
+          metric: "soil_moisture"
+          status_label: "CẬN"
+          current_value: 57.0
+          min_threshold: 55.0
+          max_threshold: 75.0
+          unit: "%"
+          title: "Độ ẩm đất tiệm cận ngưỡng"
+          message: "Độ ẩm đất hiện tại 57.0% đang sát ngưỡng cho phép (55.0–75.0%)."
+          created_at: "2026-12-10T02:16:00"
+      history:
+        - id: "carelog-42"
+          device_code: "esp32-node-01"
+          plant_id: 1
+          event_type: "vision_health_alert"
+          severity: "critical"
+          metric: null
+          status_label: "NGUY HIỂM"
+          current_value: null
+          min_threshold: null
+          max_threshold: null
+          unit: null
+          title: "Cảnh báo sức khỏe lá (Camera AI)"
+          message: "Phát hiện đốm lá nghi ngờ Powdery-Mildew (84%)."
+          created_at: "2026-12-10T02:10:00"
+      counts:
+        critical: 1
+        warning: 1
+        info: 0
+        total_active: 2
+      server_time: "2026-12-10T02:16:00.250000"
+    fe_example_js: |
+      const es = new EventSource("http://localhost:8000/api/v1/alerts/stream?device_code=esp32-node-01");
+      es.addEventListener("alert", (e) => {
+        const feed = JSON.parse(e.data);
+        // feed.active_alerts -> cảnh báo vượt ngưỡng / cận ngưỡng đang kích hoạt
+        // feed.history       -> nhật ký cảnh báo từ DB
+        // feed.counts        -> { critical, warning, info, total_active }
+      });
+
+  - id: alerts_snapshot
+    method: GET
+    path: /api/v1/alerts
+    summary: "Lấy snapshot danh sách cảnh báo hiện tại & lịch sử cảnh báo (HTTP JSON)"
+    recommended_for_ui:
+      - "Tải danh sách cảnh báo ban đầu khi vừa mở trang Web HMI"
+    auth_required: false
+    query_params:
+      - name: device_code
+        type: string
+        required: false
+        default: "esp32-node-01"
+      - name: severity
+        type: "string | null"
+        required: false
+        default: null
+        allowed_values: [info, warning, critical]
+      - name: limit
+        type: integer
+        required: false
+        default: 30
+        range: "1 .. 200"
+    response_200:
+      content_type: application/json
+      note: "Cấu trúc JSON giống hệt payload bên trong SSE `event: alert`."
+    fe_example_js: |
+      const alerts = await fetch("http://localhost:8000/api/v1/alerts?device_code=esp32-node-01").then(r => r.json());
+
+# ==============================================================================
+# 3. KÊNH WEBSOCKET ĐẨY CẢNH BÁO TỔNG HỢP
+# ==============================================================================
+websocket_push:
+  url: "ws://localhost:8000/ws/dashboard"
+  event_name: alert
+  trigger_sources:
+    - "ESP32 gửi telemetry qua USB Serial / HTTP POST / WebSocket / MQTT"
+    - "Camera USB phát hiện bệnh lá (`disease_risk` hoặc `nutrient_deficiency`)"
+    - "ESP32 báo lỗi thực thi lệnh (`ack status='failed'`)"
+  payload_example:
+    event: "alert"
+    data:
+      device_code: "esp32-node-01"
+      active_alerts:
+        - id: "threshold-esp32-node-01-light_intensity"
+          event_type: "threshold_exceeded"
+          severity: "critical"
+          metric: "light_intensity"
+          status_label: "VƯỢT NGƯỠNG"
+          current_value: 278.0
+          min_threshold: 450.0
+          max_threshold: 900.0
+          unit: "lux"
+          title: "Cường độ ánh sáng vượt ngưỡng"
+          message: "Cường độ ánh sáng hiện tại 278.0lux thấp hơn ngưỡng tối ưu (450.0–900.0lux, giai đoạn vegetative)."
+      counts:
+        critical: 1
+        warning: 0
+        info: 0
+        total_active: 1
+  fe_example_js: |
+    const ws = new WebSocket("ws://localhost:8000/ws/dashboard");
+    ws.onmessage = (evt) => {
+      const msg = JSON.parse(evt.data);
+      if (msg.event === "alert") {
+        // msg.data.active_alerts, msg.data.counts
+      }
+    };

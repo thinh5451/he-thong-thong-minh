@@ -1,0 +1,515 @@
+# ==============================================================================
+# NEW APIS SPECIFICATION & FRONTEND INTEGRATION GUIDE (YAML)
+# Tài liệu riêng tổng hợp các API mới được bổ sung cho hệ thống Smart Plant Care
+# ==============================================================================
+meta:
+  project: Smart Plant Care AI Backend
+  version: "1.1.0"
+  updated_at: "2026-12-09"
+  base_url_http: "http://localhost:8000"
+  base_url_ws: "ws://localhost:8000"
+  default_device_code: "esp32-node-01"
+  related_docs:
+    full_openapi: "docs/openapi.yaml"
+    full_fe_guide: "docs/fe-api-guide.yaml"
+
+# ==============================================================================
+# 1. DANH SÁCH API MỚI BỔ SUNG
+# ==============================================================================
+new_endpoints:
+
+  # ----------------------------------------------------------------------------
+  # 1.1. LẤY THÔNG SỐ MÔI TRƯỜNG REALTIME (NHIỆT ĐỘ, ĐỘ ẨM KK, ÁNH SÁNG, ĐỘ ẨM ĐẤT)
+  # ----------------------------------------------------------------------------
+  - id: sensors_realtime
+    method: GET
+    path: /api/v1/sensors/realtime
+    summary: "Lấy thông số môi trường realtime (nhiệt độ, độ ẩm không khí, ánh sáng, độ ẩm đất)"
+    audience: frontend
+    auth_required: false
+    modes:
+      - name: "JSON Snapshot"
+        how_to_call: "Gọi GET bình thường (hoặc ?stream=false)"
+      - name: "SSE Live Stream (text/event-stream)"
+        how_to_call: "Dùng EventSource (header Accept: text/event-stream) hoặc ?stream=true"
+    query_params:
+      - name: device_code
+        type: string
+        required: false
+        default: "esp32-node-01"
+      - name: stream
+        type: boolean | null
+        required: false
+        default: null
+        description: "true = bật SSE stream; false = trả JSON 1 lần; null = tự phát hiện qua header Accept."
+      - name: stale_after_sec
+        type: number
+        required: false
+        default: 60.0
+        range: "5.0 .. 3600.0"
+        description: "Ngưỡng giây để đánh dấu is_realtime=true."
+      - name: heartbeat_sec
+        type: number
+        required: false
+        default: 15.0
+        range: "1.0 .. 60.0"
+        description: "Chu kỳ gửi `: keepalive` trên SSE."
+      - name: max_events
+        type: integer | null
+        required: false
+        default: null
+        range: "1 .. 1000"
+    response_200_json:
+      content_type: application/json
+      example:
+        device_code: "esp32-node-01"
+        is_online: true
+        has_data: true
+        is_realtime: true
+        temperature: 28.6
+        air_humidity: 64.5
+        light_intensity: 520.0
+        soil_moisture: 61.0
+        soil_raw_adc: 1820
+        light_raw_adc: null
+        units:
+          temperature: "°C"
+          air_humidity: "%"
+          light_intensity: "lux"
+          soil_moisture: "%"
+        is_anomaly: false
+        anomaly_reason: null
+        plant_id: 1
+        plant_name: "Cà chua bi #1"
+        stage_code: "vegetative"
+        stage_name: "Sinh trưởng thân lá"
+        optimal_ranges:
+          temperature: { min: 20.0, max: 30.0, unit: "°C" }
+          air_humidity: { min: 60.0, max: 75.0, unit: "%" }
+          light_intensity: { min: 450.0, max: 900.0, unit: "lux" }
+          soil_moisture: { min: 55.0, max: 75.0, unit: "%" }
+        recorded_at: "2026-12-09T07:45:00"
+        last_seen_at: "2026-12-09T07:45:00"
+        age_seconds: 0.42
+        server_time: "2026-12-09T07:45:00.420000"
+    response_200_sse:
+      content_type: text/event-stream
+      event_name: environment
+      note: "Đẩy snapshot ngay khi kết nối và tự động đẩy bản ghi mới khi ESP32 gửi qua HTTP/WS/MQTT."
+    response_404:
+      description: "Device không tồn tại."
+    fe_example_js: |
+      // SSE Realtime
+      const es = new EventSource("http://localhost:8000/api/v1/sensors/realtime?device_code=esp32-node-01");
+      es.addEventListener("environment", (e) => {
+        const data = JSON.parse(e.data);
+        console.log(data.temperature, data.air_humidity, data.light_intensity, data.soil_moisture);
+      });
+
+      // JSON Snapshot
+      const snap = await fetch("http://localhost:8000/api/v1/sensors/realtime?device_code=esp32-node-01").then(r => r.json());
+
+  # ----------------------------------------------------------------------------
+  # 1.2. BẬT/TẮT & CHỈNH CƯỜNG ĐỘ QUẠT VÀ 2 MÁY BƠM
+  # ----------------------------------------------------------------------------
+  - id: actions_control_fan_and_pumps
+    method: POST
+    path: /api/v1/actions/control
+    summary: "Bật/tắt và chỉnh cường độ (%) cho quạt (fan) và 2 máy bơm (pump_1, pump_2)"
+    audience: frontend
+    auth_required: false
+    notes:
+      - "Có thể điều khiển 1, 2 hoặc cả 3 thiết bị cùng lúc trong 1 lần gọi."
+      - "Hỗ trợ cả tên chuẩn (`fan`, `pump_1`, `pump_2`) lẫn ID HMI (`fan-01`, `pump-01`, `spray-01`), hoặc dạng đơn lẻ `device_id` + `status` (`ON`/`OFF`/`START`/`STOP`) + `pwm` (`0..255`)."
+      - "Thiết bị nào không truyền (null) sẽ giữ nguyên trạng thái hiện tại."
+      - "Khi điều khiển thủ công từ HMI, Backend tự khóa chống AI ghi đè trong 600 giây (hoặc khóa hẳn nếu truyền `mode: 'manual'`)."
+      - "Mặc định có độ trễ **3.0 giây** (`delay_sec = 3.0`) trước khi xuất lệnh xuống ESP32 để gộp thao tác kéo thanh trượt/bấm liên tiếp (debounce); truyền `delay_sec: 0` để thực thi ngay (vd: E-STOP)."
+      - "Nếu action='on' mà bỏ trống intensity thì mặc định là 100%; nếu action='off'/'STOP' hoặc pwm=0 thì intensity tự động về 0%."
+    request_body:
+      content_type: application/json
+      schema:
+        device_code: "string (default: 'esp32-node-01', 2..64 ký tự)"
+        fan:
+          type: "object | null"
+          fields:
+            action: "enum: on | off (bắt buộc)"
+            intensity: "integer | null (0..100%)"
+            duration_sec: "integer | null (1..120s)"
+        pump_1:
+          type: "object | null"
+          fields:
+            action: "enum: on | off (bắt buộc)"
+            intensity: "integer | null (0..100%)"
+            duration_sec: "integer | null (1..120s)"
+        pump_2:
+          type: "object | null"
+          fields:
+            action: "enum: on | off (bắt buộc)"
+            intensity: "integer | null (0..100%)"
+            duration_sec: "integer | null (1..120s)"
+        delay_sec: "number | null (0..60s, mặc định 3.0s; truyền 0 cho E-STOP)"
+        mode: "enum: manual | auto_ai | null"
+        reason: "string | null (tối đa 255 ký tự)"
+      example_all_three:
+        device_code: "esp32-node-01"
+        fan: { action: "on", intensity: 75 }
+        pump_1: { action: "on", intensity: 90, duration_sec: 12 }
+        pump_2: { action: "on", intensity: 60, duration_sec: 8 }
+        reason: "Bật quạt và 2 máy bơm từ Web"
+      example_partial_update:
+        device_code: "esp32-node-01"
+        fan: { action: "on", intensity: 40 }
+        pump_2: { action: "off" }
+    response_201:
+      content_type: application/json
+      example:
+        device_code: "esp32-node-01"
+        commands:
+          - id: 21
+            device_id: 1
+            device_code: "esp32-node-01"
+            plant_id: 1
+            actuator: "fan"
+            action: "on"
+            intensity: 75
+            pwm_duty: 191
+            duration_sec: null
+            source: "manual"
+            status: "pending"
+            reason: "Bật quạt và 2 máy bơm từ Web"
+            ack_message: null
+            created_at: "2026-12-09T08:25:00"
+            acked_at: null
+        status:
+          device_code: "esp32-node-01"
+          is_online: true
+          fan:
+            actuator: "fan"
+            label: "Quạt làm mát"
+            is_on: true
+            state: "on"
+            intensity: 75
+            intensity_unit: "%"
+            pwm_duty: 191
+            duration_sec: null
+            remaining_sec: null
+            source: "manual"
+            command_status: "pending"
+            updated_at: "2026-12-09T08:25:00"
+          pump_1:
+            actuator: "pump_1"
+            label: "Máy bơm 1"
+            is_on: true
+            state: "on"
+            intensity: 90
+            intensity_unit: "%"
+            pwm_duty: 230
+            duration_sec: 12
+            remaining_sec: 11.95
+            source: "manual"
+            command_status: "pending"
+            updated_at: "2026-12-09T08:25:00"
+          pump_2:
+            actuator: "pump_2"
+            label: "Máy bơm 2"
+            is_on: true
+            state: "on"
+            intensity: 60
+            intensity_unit: "%"
+            pwm_duty: 153
+            duration_sec: 8
+            remaining_sec: 7.95
+            source: "manual"
+            command_status: "pending"
+            updated_at: "2026-12-09T08:25:00"
+          other_actuators: {}
+          server_time: "2026-12-09T08:25:00.050000"
+    response_404:
+      description: "Device không tồn tại."
+    response_422:
+      description: "Không truyền thiết bị nào hoặc truyền action='on' với intensity=0."
+    fe_example_js: |
+      const res = await fetch("http://localhost:8000/api/v1/actions/control", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          device_code: "esp32-node-01",
+          fan: { action: "on", intensity: 75 },
+          pump_1: { action: "on", intensity: 90, duration_sec: 10 },
+          pump_2: { action: "off" }
+        })
+      });
+      const result = await res.json();
+
+  # ----------------------------------------------------------------------------
+  # 1.3. NHẬN BIẾT TRẠNG THÁI MỞ/TẮT VÀ CƯỜNG ĐỘ QUẠT + 2 MÁY BƠM
+  # ----------------------------------------------------------------------------
+  - id: actions_actuator_status
+    method: GET
+    path: /api/v1/actions/status
+    summary: "Lấy trạng thái đang mở hay tắt và cường độ (%) của quạt (fan) và 2 máy bơm (pump_1, pump_2)"
+    audience: frontend
+    auth_required: false
+    modes:
+      - name: "JSON Snapshot"
+        how_to_call: "Gọi GET bình thường (hoặc ?stream=false)"
+      - name: "SSE Live Stream (text/event-stream)"
+        how_to_call: "Dùng EventSource (header Accept: text/event-stream) hoặc ?stream=true"
+    query_params:
+      - name: device_code
+        type: string
+        required: false
+        default: "esp32-node-01"
+      - name: stream
+        type: boolean | null
+        required: false
+        default: null
+      - name: heartbeat_sec
+        type: number
+        required: false
+        default: 15.0
+        range: "1.0 .. 60.0"
+      - name: max_events
+        type: integer | null
+        required: false
+        default: null
+        range: "1 .. 1000"
+    response_200_json:
+      content_type: application/json
+      fields_per_actuator:
+        actuator: "string - fan | pump_1 | pump_2"
+        device_id: "string - fan-01 | pump-01 | spray-01"
+        label: "string - Tên hiển thị tiếng Việt"
+        is_on: "boolean - true = đang mở, false = đang tắt"
+        state: "string - 'on' | 'off'"
+        intensity: "integer - Cường độ 0..100 (%)"
+        intensity_unit: "string - '%'"
+        pwm_duty: "integer - Giá trị PWM 8-bit quy đổi 0..255"
+        duration_sec: "integer | null - Thời gian hẹn giờ chạy (nếu có)"
+        remaining_sec: "number | null - Số giây còn lại trước khi tự tắt"
+        source: "string | null - manual | ai_auto | device_report | default"
+        command_status: "string | null - pending | sent | acked | failed"
+        updated_at: "datetime | null"
+      example:
+        device_code: "esp32-node-01"
+        is_online: true
+        fan:
+          actuator: "fan"
+          label: "Quạt làm mát"
+          is_on: true
+          state: "on"
+          intensity: 75
+          intensity_unit: "%"
+          pwm_duty: 191
+          duration_sec: null
+          remaining_sec: null
+          source: "manual"
+          command_status: "acked"
+          updated_at: "2026-12-09T08:25:00"
+        pump_1:
+          actuator: "pump_1"
+          label: "Máy bơm 1"
+          is_on: false
+          state: "off"
+          intensity: 0
+          intensity_unit: "%"
+          pwm_duty: 0
+          duration_sec: null
+          remaining_sec: null
+          source: "default"
+          command_status: null
+          updated_at: null
+        pump_2:
+          actuator: "pump_2"
+          label: "Máy bơm 2"
+          is_on: true
+          state: "on"
+          intensity: 60
+          intensity_unit: "%"
+          pwm_duty: 153
+          duration_sec: 8
+          remaining_sec: 5.2
+          source: "manual"
+          command_status: "sent"
+          updated_at: "2026-12-09T08:25:03"
+        other_actuators: {}
+        by_id:
+          note: "Chứa bản sao map theo đúng ID HMI: `fan-01`, `pump-01`, `spray-01`."
+        care_mode: "auto_ai"
+        server_time: "2026-12-09T08:25:05.800000"
+    response_200_sse:
+      content_type: text/event-stream
+      event_name: actuator_status
+      note: "Đẩy snapshot ngay khi kết nối và đẩy lại mỗi khi có lệnh điều khiển, ack, hoặc ESP32 báo trạng thái mới."
+    fe_example_js: |
+      // SSE Realtime trạng thái quạt & 2 máy bơm
+      const es = new EventSource("http://localhost:8000/api/v1/actions/status?device_code=esp32-node-01");
+      es.addEventListener("actuator_status", (e) => {
+        const st = JSON.parse(e.data);
+        // st.fan.is_on, st.fan.intensity, st.pump_1.is_on, st.pump_1.intensity, st.pump_2.is_on, st.pump_2.intensity
+      });
+
+  # ----------------------------------------------------------------------------
+  # 1.4. GIÁM SÁT THỜI GIAN THỰC BẰNG AI (CARE AI + ANOMALY AI + VISION AI)
+  # ----------------------------------------------------------------------------
+  - id: ai_realtime_monitoring
+    method: GET
+    path: /api/v1/ai/realtime
+    summary: "Giám sát thời gian thực tổng hợp bởi AI (JSON hoặc SSE event: ai_monitoring)"
+    audience: frontend
+    auth_required: false
+    modes:
+      - name: "JSON Snapshot"
+        how_to_call: "Gọi GET bình thường (hoặc ?stream=false)"
+      - name: "SSE Live Stream (text/event-stream)"
+        how_to_call: "Dùng EventSource (header Accept: text/event-stream) hoặc ?stream=true"
+    query_params:
+      - name: device_code
+        type: string
+        required: false
+        default: "esp32-node-01"
+      - name: stream
+        type: boolean | null
+        required: false
+        default: null
+    response_200_json_example:
+      device_code: "esp32-node-01"
+      is_online: true
+      plant_id: 1
+      plant_name: "Cà chua bi #1"
+      care_mode: "auto_ai"
+      stage_code: "vegetative"
+      stage_name: "Sinh trưởng thân lá"
+      overall_status: "optimal"
+      overall_score: 90.0
+      ai_headline: "AI giám sát: các thông số môi trường và sức khỏe cây đang ở trạng thái tối ưu."
+      recommendations: []
+    fe_example_js: |
+      const es = new EventSource("http://localhost:8000/api/v1/ai/realtime?device_code=esp32-node-01");
+      es.addEventListener("ai_monitoring", (e) => {
+        const ai = JSON.parse(e.data);
+        // ai.overall_status, ai.overall_score, ai.ai_headline, ai.care_ai, ai.vision_ai
+      });
+
+  - id: ai_predict_simulation
+    method: POST
+    path: /api/v1/ai/predict
+    summary: "Dự đoán quyết định chăm sóc AI cho tab Giả lập trên Web HMI"
+    audience: frontend
+    auth_required: false
+
+  - id: ai_camera_live_stream
+    method: GET
+    path: /api/v1/camera/usb/ai-stream
+    summary: "Stream video MJPEG có vẽ khung nhận diện bệnh lá & sức khỏe cây AI realtime"
+    audience: frontend
+    auth_required: false
+    fe_example_html: |
+      <img src="http://localhost:8000/api/v1/camera/usb/ai-stream?camera_index=1&device_code=esp32-node-01" />
+
+  # ----------------------------------------------------------------------------
+  # 1.5. NÚT TẮT KHẨN CẤP (E-STOP KHẨN CẤP)
+  # ----------------------------------------------------------------------------
+  - id: actions_emergency_stop
+    method: POST
+    path: /api/v1/actions/emergency-stop
+    summary: "Tắt khẩn cấp toàn bộ quạt và 2 máy bơm ngay lập tức (0s delay), hủy lệnh đang chờ và khóa manual"
+    audience: frontend
+    auth_required: false
+    request_body:
+      content_type: application/json
+      optional: true
+      fields:
+        device_code: "string (default: 'esp32-node-01')"
+        lock_manual: "boolean (default: true - chuyển sang manual để AI không tự bật lại)"
+        reason: "string | null"
+      example:
+        device_code: "esp32-node-01"
+        lock_manual: true
+        reason: "E-STOP KHẨN CẤP từ Web HMI"
+    response_200:
+      content_type: application/json
+      example:
+        device_code: "esp32-node-01"
+        emergency_stopped: true
+        care_mode: "manual"
+        cancelled_pending_count: 1
+        message: "Đã kích hoạt E-STOP KHẨN CẤP: toàn bộ quạt và máy bơm đã tắt ngay lập tức."
+    fe_example_js: |
+      const res = await fetch("http://localhost:8000/api/v1/actions/emergency-stop", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ device_code: "esp32-node-01", lock_manual: true })
+      });
+      const data = await res.json();
+
+  # ----------------------------------------------------------------------------
+  # 1.6. CHUYỂN CHẾ ĐỘ VẬN HÀNH (AUTO / MANUAL) & AN TOÀN KHỞI ĐỘNG
+  # ----------------------------------------------------------------------------
+  - id: actions_switch_mode
+    method: POST
+    path: /api/v1/actions/mode
+    summary: "Chuyển chế độ vận hành MANUAL / AUTO cho cây & thiết bị, đồng bộ trạng thái về HMI"
+    audience: frontend
+    auth_required: false
+    notes:
+      - "Mặc định khi khởi động Backend: `DEFAULT_CARE_MODE=manual`, `AI_AUTO_CONTROL_ENABLED=false` và tự hủy các lệnh `pending` tồn đọng -> máy bơm KHÔNG tự bật khi vừa kết nối BE với FE."
+      - "Chấp nhận `mode`: `'manual'`, `'MANUAL'`, `'auto'`, `'AUTO'`, `'auto_ai'`."
+      - "Khi điều khiển thiết bị trong chế độ `manual` qua `POST /api/v1/actions/control` (không truyền `delay_sec: 0`), Backend luôn áp dụng độ trễ `3.0s` trước khi xuất lệnh xuống ESP32."
+    request_body:
+      content_type: application/json
+      fields:
+        device_code: "string (default: 'esp32-node-01')"
+        mode: "enum: manual | auto | auto_ai (bắt buộc)"
+        reason: "string | null"
+      example:
+        device_code: "esp32-node-01"
+        mode: "manual"
+        reason: "Người dùng chọn ALL MANUAL trên Web HMI"
+    response_200:
+      content_type: application/json
+      example:
+        device_code: "esp32-node-01"
+        plant_id: 1
+        care_mode: "manual"
+        ai_auto_control_enabled: false
+        control_delay_seconds: 3.0
+        cancelled_pending_count: 0
+        message: "Đã chuyển sang chế độ MANUAL (delay điều khiển 3.0s)."
+    fe_example_js: |
+      const res = await fetch("http://localhost:8000/api/v1/actions/mode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ device_code: "esp32-node-01", mode: "manual" })
+      });
+      const data = await res.json();
+
+# ==============================================================================
+# 2. CÁC MỞ RỘNG TRÊN API & WEBSOCKET HIỆN CÓ
+# ==============================================================================
+updated_existing_endpoints:
+  - path: /api/v1/actions/trigger
+    method: POST
+    changes:
+      - "Mở rộng `actuator` chấp nhận thêm `pump_1` và `pump_2` (cùng `pump`, `fan`, `grow_light`, `mister`)."
+      - "Thêm trường `intensity` (0..100%) trong request body và `intensity` + `pwm_duty` trong response."
+      - "Đồng bộ trực tiếp vào bảng `actuator_states` và đẩy event `actuator_status`."
+
+  - path: /api/v1/sensors/telemetry
+    method: POST
+    audience: esp32_only
+    changes:
+      - "Thêm các trường tùy chọn để ESP32 đồng bộ trạng thái phần cứng thực tế: `fan_on`, `fan_intensity`, `pump_1_on`, `pump_1_intensity`, `pump_2_on`, `pump_2_intensity`."
+      - "Mỗi lần nhận telemetry mới, tự động đẩy dữ liệu sang SSE `/api/v1/sensors/realtime` và `/api/v1/actions/status`."
+
+  - path: /api/v1/actions/{command_id}/ack
+    method: POST
+    audience: esp32_only
+    changes:
+      - "Nếu ESP32 báo `status='failed'` cho lệnh bật (`action='on'`), tự động cập nhật `actuator_states` về tắt (`is_on=false, intensity=0`) và đẩy `actuator_status`."
+
+  - path: /ws/dashboard
+    protocol: WebSocket
+    changes:
+      - "Thêm event mới `actuator_status` chứa trạng thái bật/tắt & cường độ của `fan`, `pump_1`, `pump_2`."
+      - "Đồng bộ event `telemetry` đầy đủ 4 thông số môi trường cho cả 3 nguồn ESP32 (HTTP POST, WebSocket `/ws/esp32/{device_code}`, MQTT)."
