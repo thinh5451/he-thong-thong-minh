@@ -60,7 +60,7 @@ export const DEFAULT_DEVICES = [
   {
     id: 'servo-01',
     zoneId: 'zone-cai-be-xanh',
-    name: 'Servo 180°',
+    name: 'Mái che tự động',
     type: 'servo',
     isOn: false,
     powerPercent: 0,
@@ -78,7 +78,7 @@ export const DEFAULT_CAMERAS = [
     zoneId: 'zone-cai-be-xanh',
     name: 'CAM-01 · Luống Cải bẹ xanh (AI Vision)',
     sourceType: 'simulated', // 'simulated' | 'webcam' | 'stream'
-    streamUrl: 'http://192.168.69.103:8000/api/v1/camera/usb/stream?camera_index=1&fps=12',
+    streamUrl: 'http://localhost:8000/api/v1/camera/usb/ai-stream?device_code=esp32-node-02&camera_index=0&fps=6&analyze_every_n=5',
     resolution: '1280×720',
     fps: 24,
     online: true,

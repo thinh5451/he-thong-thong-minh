@@ -1,10 +1,10 @@
 export const HMI_ENV = {
   MODE: import.meta.env.VITE_HMI_MODE || 'backend_api', // 'local_sim' | 'local_controller' | 'backend_api'
-  DEVICE_CODE: import.meta.env.VITE_DEVICE_CODE || 'esp32-node-01',
+  DEVICE_CODE: import.meta.env.VITE_DEVICE_CODE || 'esp32-node-02',
   LOCAL_CONTROLLER_URL:
-    import.meta.env.VITE_LOCAL_CONTROLLER_URL || 'http://192.168.69.103/api',
-  API_BASE_URL: import.meta.env.VITE_API_BASE_URL || 'http://192.168.69.103:8000/api/v1',
-  WS_URL: import.meta.env.VITE_WS_URL || 'ws://192.168.69.103:8000/ws/dashboard',
+    import.meta.env.VITE_LOCAL_CONTROLLER_URL || 'http://localhost/api',
+  API_BASE_URL: import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1',
+  WS_URL: import.meta.env.VITE_WS_URL || 'ws://localhost:8000/ws/dashboard',
 };
 
 export const HMI_SENSORS = [
@@ -60,5 +60,18 @@ export const INITIAL_ACTUATORS = [
     online: true,
     lastActionBy: 'Hệ thống HMI',
     description: 'Hạ nhiệt nhà kính và làm thoáng tán lá cải.',
+  },
+  {
+    id: 'servo-01',
+    channel: 'DO-04 / PWM-4',
+    name: 'Mái che tự động',
+    type: 'servo',
+    isOn: false,
+    powerPercent: 0,
+    mode: 'manual',
+    safetyLock: false,
+    online: true,
+    lastActionBy: 'Hệ thống HMI',
+    description: 'Đóng/mở mái che nắng mưa cho luống Cải bẹ xanh.',
   },
 ];

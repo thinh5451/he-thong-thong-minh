@@ -197,7 +197,7 @@ class UsbCameraService:
                     frame = frame_transform(frame, frame_seq)
                 frame_seq += 1
 
-                ok_enc, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
+                ok_enc, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
                 if not ok_enc:
                     continue
                 jpg_bytes = buf.tobytes()

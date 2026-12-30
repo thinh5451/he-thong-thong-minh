@@ -194,37 +194,17 @@ export function GardenProvider({ children }) {
         .then((data) => applyAlertFeed(data))
         .catch(() => {});
 
-      const alertEs = new EventSource(
-        `${apiConfig.apiBaseUrl}/alerts/stream?device_code=${encodeURIComponent(
-          ENV.DEFAULT_DEVICE_CODE
-        )}`
-      );
-      alertEs.addEventListener('alert', (e) => {
-        try {
-          applyAlertFeed(JSON.parse(e.data));
-        } catch {
-          // ignore parse error
-        }
-      });
-
-      // Initial load from /sensors/realtime & /sensors/readings
-      telemetryService
-        .fetchLatest(ENV.DEFAULT_DEVICE_CODE)
-        .then((latest) => {
-          if (latest) {
-            setLiveSeriesByZone((prev) => ({
-              ...prev,
-              [activeZoneId]: [...(prev[activeZoneId] || []).slice(-29), latest],
-            }));
-          }
-        })
-        .catch(() => {});
-
+      // Use the existing WebSocket (/ws/dashboard) for telemetry, actuator_status, and alerts
+      // instead of 3 EventSource SSE streams so we don't hit Chrome's 6 HTTP/1.1 connection cap.
       telemetryService
         .fetchReadings(ENV.DEFAULT_DEVICE_CODE, HISTORY_CONFIG.MAX_ENTRIES)
         .then((rows) => {
           if (rows.length > 0) {
             setHistoryByZone((prev) => ({ ...prev, [activeZoneId]: rows }));
+            setLiveSeriesByZone((prev) => ({
+              ...prev,
+              [activeZoneId]: rows.slice(-16),
+            }));
           }
         })
         .catch(() => {});
@@ -280,6 +260,9 @@ export function GardenProvider({ children }) {
             zoneId: activeZoneId,
             message: `${act.actuator} -> ${act.action?.toUpperCase()} (${act.status}): ${act.reason || ''}`,
           });
+        }
+        if (msg.event === 'alert' && msg.data) {
+          applyAlertFeed(msg.data);
         }
         if (msg.event === 'camera_analysis' && msg.data) {
           addAlert({

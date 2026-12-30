@@ -1,4 +1,4 @@
-﻿openapi: 3.0.3
+openapi: 3.0.3
 info:
   title: AgriSense AI — Smart Mustard Garden (Cải bẹ xanh) Backend API
   version: 1.0.0
@@ -213,7 +213,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [pump-01, spray-01, fan-01]
+            enum: [pump-01, spray-01, fan-01, servo-01]
       requestBody:
         required: true
         content:
@@ -540,7 +540,7 @@ components:
       type: object
       required: [id, zoneId, name, type, isOn, powerPercent, mode, lastUpdatedBy, online, safetyLock]
       properties:
-        id: { type: string, enum: [pump-01, spray-01, fan-01] }
+        id: { type: string, enum: [pump-01, spray-01, fan-01, servo-01] }
         zoneId: { type: string, example: zone-cai-be-xanh }
         name: { type: string, example: "Máy bơm tưới nước" }
         type: { type: string, enum: [pump, spray, fan] }

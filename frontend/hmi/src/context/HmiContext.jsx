@@ -74,6 +74,10 @@ export function HmiProvider({ children }) {
   const devicesRef = useRef(devices);
   devicesRef.current = devices;
 
+  // Timestamp (ms) until which SSE should not overwrite a device's optimistic manual state
+  // (prevents flickering back to STOP during the 3s backend safety delay).
+  const manualPendingUntilRef = useRef({});
+
   const pushLog = (level, source, message) => {
     setAlarms((prev) => [
       {
@@ -181,16 +185,29 @@ export function HmiProvider({ children }) {
     // Backend API: SSE /sensors/realtime + SSE /actions/status
     const applyActuatorStatus = (st) => {
       if (!st) return;
-      const mapKey = { 'pump-01': st.pump_1, 'spray-01': st.pump_2, 'fan-01': st.fan };
+      const now = Date.now();
+      const backendCareMode =
+        st.care_mode === 'auto_ai' ? 'auto' : st.care_mode === 'manual' ? 'manual' : null;
+      const mapKey = {
+        'pump-01': st.pump_1,
+        'spray-01': st.pump_2,
+        'fan-01': st.fan,
+        'servo-01': st.servo,
+      };
       setDevices((prev) =>
         prev.map((d) => {
           const item = mapKey[d.id];
           if (!item || d.safetyLock) return d;
+          // Skip overwriting during the short window after a manual click (3s delay / mode switch)
+          const pendingUntil = manualPendingUntilRef.current[d.id] || 0;
+          if (now < pendingUntil) {
+            return d;
+          }
           return {
             ...d,
             isOn: Boolean(item.is_on),
             powerPercent: Number(item.intensity ?? 0),
-            mode: item.source === 'ai_auto' ? 'auto' : d.mode,
+            mode: backendCareMode || (item.source === 'ai_auto' ? 'auto' : 'manual'),
             lastActionBy: item.source || 'Backend',
           };
         })
@@ -235,7 +252,7 @@ export function HmiProvider({ children }) {
       }
     };
 
-    // Initial snapshot from GET /api/v1/alerts
+    // Initial snapshot from GET /api/v1/alerts & GET /api/v1/sensors/readings
     fetch(
       `${endpoints.apiBaseUrl}/alerts?device_code=${encodeURIComponent(
         HMI_ENV.DEVICE_CODE
@@ -245,64 +262,96 @@ export function HmiProvider({ children }) {
       .then((data) => applyAlertFeed(data))
       .catch(() => {});
 
-    // Realtime SSE stream from GET /api/v1/alerts/stream
-    const alertEs = new EventSource(
-      `${endpoints.apiBaseUrl}/alerts/stream?device_code=${encodeURIComponent(
+    fetch(
+      `${endpoints.apiBaseUrl}/sensors/readings?device_code=${encodeURIComponent(
         HMI_ENV.DEVICE_CODE
-      )}`
-    );
-    alertEs.addEventListener('alert', (e) => {
-      try {
-        applyAlertFeed(JSON.parse(e.data));
-      } catch {
-        // ignore parse error
-      }
-    });
+      )}&limit=1`
+    )
+      .then((res) => (res.ok ? res.json() : null))
+      .then((rows) => {
+        if (Array.isArray(rows) && rows.length > 0) {
+          const raw = rows[0];
+          setTelemetry({
+            temperature: raw.temperature !== null ? Number(raw.temperature) : null,
+            airHumidity: raw.air_humidity !== null ? Number(raw.air_humidity) : null,
+            soilMoisture: raw.soil_moisture !== null ? Number(raw.soil_moisture) : null,
+            lightLux: raw.light_intensity !== null ? Number(raw.light_intensity) : null,
+            timestamp: raw.recorded_at || raw.server_time || new Date().toISOString(),
+          });
+        }
+      })
+      .catch(() => {});
 
-    const sensorEs = new EventSource(
-      `${endpoints.apiBaseUrl}/sensors/realtime?device_code=${encodeURIComponent(
-        HMI_ENV.DEVICE_CODE
-      )}`
-    );
-    sensorEs.addEventListener('environment', (e) => {
-      try {
-        const raw = JSON.parse(e.data);
-        setTelemetry({
-          temperature: raw.temperature !== null ? Number(raw.temperature) : null,
-          airHumidity: raw.air_humidity !== null ? Number(raw.air_humidity) : null,
-          soilMoisture: raw.soil_moisture !== null ? Number(raw.soil_moisture) : null,
-          lightLux: raw.light_intensity !== null ? Number(raw.light_intensity) : null,
-          timestamp: raw.recorded_at || raw.server_time || new Date().toISOString(),
-        });
-        setLinkStatus('connected');
-      } catch {
-        // ignore parse error
-      }
-    });
-    sensorEs.onerror = () => setLinkStatus('offline');
+    // Use a single WebSocket (/ws/dashboard) instead of 3 EventSource SSE streams
+    // to avoid exhausting the browser's 6 concurrent HTTP/1.1 connections per origin limit
+    // (which was blocking POST /actions/control requests from ever leaving the browser).
+    let ws = null;
+    let reconnectTimer = null;
+    let cancelled = false;
 
-    const statusEs = new EventSource(
-      `${endpoints.apiBaseUrl}/actions/status?device_code=${encodeURIComponent(
-        HMI_ENV.DEVICE_CODE
-      )}`
-    );
-    statusEs.addEventListener('actuator_status', (e) => {
+    const connectWs = () => {
+      if (cancelled) return;
       try {
-        applyActuatorStatus(JSON.parse(e.data));
+        ws = new WebSocket(endpoints.wsUrl);
+        ws.onopen = () => {
+          if (!cancelled) setLinkStatus('connected');
+        };
+        ws.onmessage = (event) => {
+          try {
+            const msg = JSON.parse(event.data);
+            if (msg.event === 'telemetry' && msg.data) {
+              const raw = msg.data;
+              if (raw.device_code && raw.device_code !== HMI_ENV.DEVICE_CODE) return;
+              setTelemetry({
+                temperature: raw.temperature !== null ? Number(raw.temperature) : null,
+                airHumidity: raw.air_humidity !== null ? Number(raw.air_humidity) : null,
+                soilMoisture: raw.soil_moisture !== null ? Number(raw.soil_moisture) : null,
+                lightLux: raw.light_intensity !== null ? Number(raw.light_intensity) : null,
+                timestamp: raw.recorded_at || raw.server_time || new Date().toISOString(),
+              });
+              setLinkStatus('connected');
+            } else if (msg.event === 'actuator_status' && msg.data) {
+              if (msg.data.device_code && msg.data.device_code !== HMI_ENV.DEVICE_CODE) return;
+              applyActuatorStatus(msg.data);
+            } else if (msg.event === 'alert' && msg.data) {
+              if (msg.data.device_code && msg.data.device_code !== HMI_ENV.DEVICE_CODE) return;
+              applyAlertFeed(msg.data);
+            }
+          } catch {
+            // ignore parse error
+          }
+        };
+        ws.onerror = () => {
+          if (!cancelled) setLinkStatus('offline');
+        };
+        ws.onclose = () => {
+          if (!cancelled) {
+            setLinkStatus('offline');
+            reconnectTimer = setTimeout(connectWs, 3000);
+          }
+        };
       } catch {
-        // ignore parse error
+        if (!cancelled) {
+          setLinkStatus('offline');
+          reconnectTimer = setTimeout(connectWs, 3000);
+        }
       }
-    });
+    };
+
+    connectWs();
 
     return () => {
-      sensorEs.close();
-      statusEs.close();
-      alertEs.close();
+      cancelled = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (ws) ws.close();
     };
-  }, [connectionMode, endpoints.localControllerUrl, endpoints.apiBaseUrl]);
+  }, [connectionMode, endpoints.localControllerUrl, endpoints.apiBaseUrl, endpoints.wsUrl]);
 
-  // Apply Auto Fuzzy outputs to devices in 'auto' mode (blocked if E-STOP safetyLock is active)
+  // Apply local Auto Fuzzy outputs only in local_sim / local_controller mode.
+  // In backend_api mode, the Backend is the single source of truth via /actions/status SSE
+  // (avoids UI fighting with SSE and toggling ON/OFF endlessly).
   useEffect(() => {
+    if (connectionMode === 'backend_api') return;
     setDevices((prev) =>
       prev.map((dev) => {
         if (dev.mode !== 'auto' || dev.safetyLock) return dev;
@@ -317,7 +366,7 @@ export function HmiProvider({ children }) {
         };
       })
     );
-  }, [fuzzyResult]);
+  }, [fuzzyResult, connectionMode]);
 
   const dispatchCommand = async (deviceId, payload) => {
     if (connectionMode === 'local_sim') return;
@@ -334,28 +383,66 @@ export function HmiProvider({ children }) {
       return;
     }
 
-    // Backend API: POST /api/v1/actions/control (fan, pump_1, pump_2)
-    const fieldMap = { 'pump-01': 'pump_1', 'spray-01': 'pump_2', 'fan-01': 'fan' };
+    // Backend API: POST /api/v1/actions/control (fan, pump_1, pump_2, servo)
+    const fieldMap = { 'pump-01': 'pump_1', 'spray-01': 'pump_2', 'fan-01': 'fan', 'servo-01': 'servo' };
     const targetField = fieldMap[deviceId];
     if (!targetField) return;
 
     if (payload.action === 'set_power') {
       const intensity = payload.isOn ? Math.max(1, Number(payload.powerPercent ?? 100)) : 0;
       try {
-        await fetch(`${endpoints.apiBaseUrl}/actions/control`, {
+        const res = await fetch(`${endpoints.apiBaseUrl}/actions/control`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             device_code: HMI_ENV.DEVICE_CODE,
+            mode: 'manual',
+            delay_sec: 0,
             [targetField]: {
               action: payload.isOn ? 'on' : 'off',
               ...(payload.isOn ? { intensity } : {}),
             },
-            reason: `Điều khiển từ Web HMI (${intensity}%)`,
+            reason: `Điều khiển thủ công từ Web HMI (${intensity}%)`,
           }),
         });
-      } catch {
-        pushLog('warning', 'HMI Link', `Không gửi được lệnh ${targetField} tới Backend.`);
+        if (!res.ok) {
+          const errText = await res.text().catch(() => '');
+          pushLog('critical', 'HMI Lỗi', `Backend từ chối lệnh ${targetField} (HTTP ${res.status}): ${errText}`);
+          setDevices((prev) =>
+            prev.map((d) =>
+              d.id === deviceId ? { ...d, lastActionBy: `Lỗi HTTP ${res.status}` } : d
+            )
+          );
+          return;
+        }
+        const respData = await res.json().catch(() => null);
+        if (respData?.status) {
+          const st = respData.status;
+          const mapKey = { 'pump-01': st.pump_1, 'spray-01': st.pump_2, 'fan-01': st.fan, 'servo-01': st.servo };
+          const item = mapKey[deviceId];
+          if (item) {
+            setDevices((prev) =>
+              prev.map((d) =>
+                d.id === deviceId
+                  ? {
+                      ...d,
+                      isOn: Boolean(item.is_on),
+                      powerPercent: Number(item.intensity ?? 0),
+                      mode: st.care_mode === 'auto_ai' ? 'auto' : 'manual',
+                      lastActionBy: `BE OK (${payload.isOn ? 'ON' : 'OFF'} ${Number(item.intensity ?? 0)}%)`,
+                    }
+                  : { ...d, mode: st.care_mode === 'auto_ai' ? 'auto' : 'manual' }
+              )
+            );
+          }
+        }
+      } catch (err) {
+        pushLog('warning', 'HMI Link', `Không gửi được lệnh ${targetField} tới Backend: ${err?.message || ''}`);
+        setDevices((prev) =>
+          prev.map((d) =>
+            d.id === deviceId ? { ...d, lastActionBy: 'Lỗi kết nối BE' } : d
+          )
+        );
       }
     }
   };
@@ -364,11 +451,12 @@ export function HmiProvider({ children }) {
     const dev = devices.find((d) => d.id === deviceId);
     if (!dev || dev.safetyLock) return;
     const nextPower = dev.powerPercent > 0 ? dev.powerPercent : 80;
+    manualPendingUntilRef.current[deviceId] = Date.now() + 4500;
     setDevices((prev) =>
       prev.map((d) =>
         d.id === deviceId
           ? { ...d, mode: 'manual', isOn: true, powerPercent: nextPower, lastActionBy: 'HMI START (Manual)' }
-          : d
+          : { ...d, mode: 'manual' }
       )
     );
     pushLog('info', 'HMI Vận hành', `START ${dev.name} (${nextPower}%) ở chế độ MANUAL.`);
@@ -378,11 +466,12 @@ export function HmiProvider({ children }) {
   const stopDevice = (deviceId) => {
     const dev = devices.find((d) => d.id === deviceId);
     if (!dev) return;
+    manualPendingUntilRef.current[deviceId] = Date.now() + 4500;
     setDevices((prev) =>
       prev.map((d) =>
         d.id === deviceId
           ? { ...d, mode: 'manual', isOn: false, powerPercent: 0, lastActionBy: 'HMI STOP (Manual)' }
-          : d
+          : { ...d, mode: 'manual' }
       )
     );
     pushLog('info', 'HMI Vận hành', `STOP ${dev.name}.`);
@@ -392,14 +481,18 @@ export function HmiProvider({ children }) {
   const setDeviceMode = (deviceId, targetMode) => {
     const dev = devices.find((d) => d.id === deviceId);
     if (!dev) return;
+    const lockUntil = Date.now() + 5000;
+    devicesRef.current.forEach((d) => {
+      manualPendingUntilRef.current[d.id] = lockUntil;
+    });
     setDevices((prev) =>
-      prev.map((d) =>
-        d.id === deviceId
-          ? { ...d, mode: targetMode, lastActionBy: `Chuyển ${targetMode.toUpperCase()} (HMI)` }
-          : d
-      )
+      prev.map((d) => ({
+        ...d,
+        mode: targetMode,
+        ...(d.id === deviceId ? { lastActionBy: `Chuyển ${targetMode.toUpperCase()} (HMI)` } : {}),
+      }))
     );
-    pushLog('info', 'HMI Mode', `${dev.name} chuyển sang chế độ ${targetMode.toUpperCase()}.`);
+    pushLog('info', 'HMI Mode', `Chuyển hệ thống sang chế độ ${targetMode.toUpperCase()}.`);
     if (connectionMode === 'backend_api') {
       fetch(`${endpoints.apiBaseUrl}/actions/mode`, {
         method: 'POST',
@@ -419,6 +512,7 @@ export function HmiProvider({ children }) {
     const clamped = Math.max(0, Math.min(100, Number(percent) || 0));
     const dev = devices.find((d) => d.id === deviceId);
     if (!dev || dev.safetyLock) return;
+    manualPendingUntilRef.current[deviceId] = Date.now() + 4500;
     setDevices((prev) =>
       prev.map((d) =>
         d.id === deviceId
@@ -429,13 +523,17 @@ export function HmiProvider({ children }) {
               powerPercent: clamped,
               lastActionBy: 'Điều chỉnh PWM (HMI)',
             }
-          : d
+          : { ...d, mode: 'manual' }
       )
     );
     dispatchCommand(deviceId, { action: 'set_power', isOn: clamped > 0, powerPercent: clamped });
   };
 
   const setAllDevicesMode = (targetMode) => {
+    const lockUntil = Date.now() + 5000;
+    devicesRef.current.forEach((d) => {
+      manualPendingUntilRef.current[d.id] = lockUntil;
+    });
     setDevices((prev) =>
       prev.map((d) => ({
         ...d,

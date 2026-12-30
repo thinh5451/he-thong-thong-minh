@@ -19,7 +19,7 @@ export function ActuatorPanel() {
     setCooldownMap((prev) => ({ ...prev, [deviceId]: true }));
     setTimeout(() => {
       setCooldownMap((prev) => ({ ...prev, [deviceId]: false }));
-    }, 3000);
+    }, 400);
   };
 
   return (

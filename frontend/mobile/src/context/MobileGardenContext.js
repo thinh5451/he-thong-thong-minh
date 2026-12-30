@@ -59,74 +59,180 @@ export function MobileGardenProvider({ children }) {
     [telemetry]
   );
 
-  // Live telemetry loop (Mock or REST polling in API mode)
+  // Live telemetry loop (Mock or REST JSON polling + WebSocket in API mode)
   useEffect(() => {
-    const interval = setInterval(async () => {
-      if (dataMode === 'api') {
+    if (dataMode === 'api') {
+      const fetchOnce = async () => {
         try {
           const res = await fetch(
-            `${apiBaseUrl}/sensors/realtime?device_code=${MOBILE_ENV.DEVICE_CODE}`
+            `${apiBaseUrl}/sensors/readings?device_code=${encodeURIComponent(
+              MOBILE_ENV.DEVICE_CODE
+            )}&limit=1`
           );
           if (res.ok) {
-            const raw = await res.json();
-            setTelemetry({
-              temperature: Number(raw.temperature ?? 0),
-              airHumidity: Number(raw.air_humidity ?? raw.airHumidity ?? 0),
-              soilMoisture: Number(raw.soil_moisture ?? raw.soilMoisture ?? 0),
-              lightLux: Number(raw.light_intensity ?? raw.lightLux ?? 0),
-              timestamp: raw.recorded_at || raw.server_time || new Date().toISOString(),
-            });
-            // Also poll /api/v1/alerts for realtime notifications
-            fetch(
-              `${apiBaseUrl}/alerts?device_code=${encodeURIComponent(
-                MOBILE_ENV.DEVICE_CODE
-              )}&limit=30`
-            )
-              .then((r) => (r.ok ? r.json() : null))
-              .then((feed) => {
-                if (!feed) return;
-                const incoming = [
-                  ...(Array.isArray(feed.active_alerts) ? feed.active_alerts : []),
-                  ...(Array.isArray(feed.history) ? feed.history : []),
-                ];
-                if (incoming.length === 0) return;
-                setAlerts((prev) => {
-                  const seen = new Set();
-                  const merged = [];
-                  for (const item of incoming) {
-                    const id = item.id || `alert-${item.event_type}-${item.created_at}`;
-                    if (seen.has(id)) continue;
-                    seen.add(id);
-                    merged.push({
-                      id,
-                      timestamp: item.created_at || feed.server_time || new Date().toISOString(),
-                      level: item.severity || 'info',
-                      title: item.title || item.status_label || 'Cảnh báo',
-                      message: item.message || '',
-                      read: false,
-                    });
-                  }
-                  for (const old of prev) {
-                    if (!seen.has(old.id) && merged.length < 50) merged.push(old);
-                  }
-                  return merged.slice(0, 50);
-                });
-              })
-              .catch(() => {});
-            return;
+            const rows = await res.json();
+            if (Array.isArray(rows) && rows.length > 0) {
+              const raw = rows[0];
+              setTelemetry({
+                temperature: raw.temperature !== null ? Number(raw.temperature) : null,
+                airHumidity: raw.air_humidity !== null ? Number(raw.air_humidity) : null,
+                soilMoisture: raw.soil_moisture !== null ? Number(raw.soil_moisture) : null,
+                lightLux: raw.light_intensity !== null ? Number(raw.light_intensity) : null,
+                timestamp: raw.recorded_at || raw.server_time || new Date().toISOString(),
+              });
+            }
           }
         } catch {
           // Keep last telemetry if offline
         }
-      }
+
+        try {
+          const alertRes = await fetch(
+            `${apiBaseUrl}/alerts?device_code=${encodeURIComponent(
+              MOBILE_ENV.DEVICE_CODE
+            )}&limit=30`
+          );
+          if (alertRes.ok) {
+            const feed = await alertRes.json();
+            const incoming = [
+              ...(Array.isArray(feed.active_alerts) ? feed.active_alerts : []),
+              ...(Array.isArray(feed.history) ? feed.history : []),
+            ];
+            if (incoming.length > 0) {
+              setAlerts((prev) => {
+                const seen = new Set();
+                const merged = [];
+                for (const item of incoming) {
+                  const id = item.id || `alert-${item.event_type}-${item.created_at}`;
+                  if (seen.has(id)) continue;
+                  seen.add(id);
+                  merged.push({
+                    id,
+                    timestamp: item.created_at || feed.server_time || new Date().toISOString(),
+                    level: item.severity || 'info',
+                    title: item.title || item.status_label || 'Cảnh báo',
+                    message: item.message || '',
+                    read: false,
+                  });
+                }
+                for (const old of prev) {
+                  if (!seen.has(old.id) && merged.length < 50) merged.push(old);
+                }
+                return merged.slice(0, 50);
+              });
+            }
+          }
+        } catch {
+          // ignore
+        }
+      };
+
+      // Load initial history from Backend
+      fetch(
+        `${apiBaseUrl}/sensors/readings?device_code=${encodeURIComponent(
+          MOBILE_ENV.DEVICE_CODE
+        )}&limit=${HISTORY_CONFIG.MAX_ENTRIES}`
+      )
+        .then((r) => (r.ok ? r.json() : []))
+        .then((rows) => {
+          if (Array.isArray(rows) && rows.length > 0) {
+            setMonitoringHistory(
+              [...rows].reverse().map((raw) => ({
+                temperature: raw.temperature !== null ? Number(raw.temperature) : null,
+                airHumidity: raw.air_humidity !== null ? Number(raw.air_humidity) : null,
+                soilMoisture: raw.soil_moisture !== null ? Number(raw.soil_moisture) : null,
+                lightLux: raw.light_intensity !== null ? Number(raw.light_intensity) : null,
+                timestamp: raw.recorded_at || raw.server_time || new Date().toISOString(),
+              }))
+            );
+          }
+        })
+        .catch(() => {});
+
+      fetchOnce();
+      const interval = setInterval(fetchOnce, 3000);
+
+      // Realtime WebSocket sync for actuator_status & telemetry
+      let ws = null;
+      let reconnectTimer = null;
+      let cancelled = false;
+      const wsUrl = apiBaseUrl
+        .replace(/^http/i, 'ws')
+        .replace(/\/api\/v1\/?$/i, '/ws/dashboard');
+
+      const connectWs = () => {
+        if (cancelled) return;
+        try {
+          ws = new WebSocket(wsUrl);
+          ws.onmessage = (event) => {
+            try {
+              const msg = JSON.parse(event.data);
+              if (msg.event === 'telemetry' && msg.data) {
+                const raw = msg.data;
+                if (raw.device_code && raw.device_code !== MOBILE_ENV.DEVICE_CODE) return;
+                setTelemetry({
+                  temperature: raw.temperature !== null ? Number(raw.temperature) : null,
+                  airHumidity: raw.air_humidity !== null ? Number(raw.air_humidity) : null,
+                  soilMoisture: raw.soil_moisture !== null ? Number(raw.soil_moisture) : null,
+                  lightLux: raw.light_intensity !== null ? Number(raw.light_intensity) : null,
+                  timestamp: raw.recorded_at || raw.server_time || new Date().toISOString(),
+                });
+              } else if (msg.event === 'actuator_status' && msg.data) {
+                const st = msg.data;
+                if (st.device_code && st.device_code !== MOBILE_ENV.DEVICE_CODE) return;
+                const backendMode =
+                  st.care_mode === 'auto_ai' ? 'auto' : st.care_mode === 'manual' ? 'manual' : null;
+                const mapKey = {
+                  'pump-01': st.pump_1,
+                  'spray-01': st.pump_2,
+                  'fan-01': st.fan,
+                  'servo-01': st.servo,
+                };
+                setDevices((prev) =>
+                  prev.map((d) => {
+                    const item = mapKey[d.id];
+                    if (!item || d.safetyLock) return d;
+                    return {
+                      ...d,
+                      isOn: Boolean(item.is_on),
+                      powerPercent: Number(item.intensity ?? 0),
+                      mode: backendMode || (item.source === 'ai_auto' ? 'auto' : 'manual'),
+                    };
+                  })
+                );
+              }
+            } catch {
+              // ignore parse error
+            }
+          };
+          ws.onclose = () => {
+            if (!cancelled) reconnectTimer = setTimeout(connectWs, 3000);
+          };
+        } catch {
+          if (!cancelled) reconnectTimer = setTimeout(connectWs, 3000);
+        }
+      };
+
+      connectWs();
+
+      return () => {
+        cancelled = true;
+        clearInterval(interval);
+        if (reconnectTimer) clearTimeout(reconnectTimer);
+        if (ws) ws.close();
+      };
+    }
+
+    const interval = setInterval(() => {
       setTelemetry((prev) => simulateNextTelemetry(prev, devicesRef.current));
     }, 3000);
 
     return () => clearInterval(interval);
   }, [dataMode, apiBaseUrl]);
 
-  // Apply Auto Fuzzy outputs
+  // Apply local Auto Fuzzy outputs only in mock mode (in api mode, Backend is single source of truth)
   useEffect(() => {
+    if (dataMode === 'api') return;
     setDevices((prev) =>
       prev.map((dev) => {
         if (dev.mode !== 'auto' || dev.safetyLock) return dev;
@@ -142,7 +248,7 @@ export function MobileGardenProvider({ children }) {
         };
       })
     );
-  }, [fuzzyResult]);
+  }, [fuzzyResult, dataMode]);
 
   // Scheduled history snapshot every 5 minutes, reset after 50 records
   const appendHistorySnapshot = () => {
@@ -185,6 +291,7 @@ export function MobileGardenProvider({ children }) {
     if (deviceId === 'pump-01') return 'pump_1';
     if (deviceId === 'spray-01') return 'pump_2';
     if (deviceId === 'fan-01') return 'fan';
+    if (deviceId === 'servo-01') return 'servo';
     return deviceId;
   };
 
@@ -195,6 +302,7 @@ export function MobileGardenProvider({ children }) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         device_code: MOBILE_ENV.DEVICE_CODE,
+        delay_sec: 0,
         ...body,
       }),
     }).catch(() => {});

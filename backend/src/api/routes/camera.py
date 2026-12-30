@@ -1,6 +1,7 @@
 """External USB camera streaming, snapshot capture, and Vision AI endpoints (excludes built-in cam 0)."""
 
 from datetime import date
+import time
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -8,7 +9,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
-from src.core.database import get_db
+from src.core.database import SessionLocal, get_db
 from src.models.entities import CameraCapture, Device, Plant
 from src.schemas.ai import CameraCaptureOut, UsbCameraDeviceOut, VisionAnalysisOut
 from src.services.ai_monitoring_service import publish_ai_monitoring
@@ -19,6 +20,7 @@ from src.services.usb_camera_service import (
     UsbCameraUnavailableError,
     get_usb_camera_service,
 )
+from src.services.vision_auto_control import vision_auto_controller
 from src.services.ws_manager import ws_manager
 
 router = APIRouter(prefix="/camera", tags=["USB Camera & Vision AI"])
@@ -85,15 +87,69 @@ def stream_external_usb_camera_with_ai(
             plant_age_days = max(0, (date.today() - plant.planted_at).days)
 
     vision_analyzer = get_care_service().vision_analyzer
-    cached: dict[str, Any] = {"metrics": None, "boxes": []}
+    cached: dict[str, Any] = {
+        "metrics": None,
+        "boxes": [],
+        "care_mode": "manual",
+        "last_mode_check": 0.0,
+    }
+
+    def _get_live_care_mode() -> str:
+        now = time.monotonic()
+        if (now - cached["last_mode_check"]) >= 1.0:
+            cached["last_mode_check"] = now
+            try:
+                with SessionLocal() as mode_db:
+                    dev = mode_db.scalar(
+                        select(Device).where(Device.device_code == device_code)
+                    )
+                    if dev is not None and dev.plant_id is not None:
+                        p = mode_db.get(Plant, dev.plant_id)
+                        if p is not None and p.care_mode:
+                            cached["care_mode"] = p.care_mode
+            except Exception:
+                pass
+        return str(cached["care_mode"])
 
     def _annotate_frame(frame: Any, frame_seq: int) -> Any:
+        care_mode = _get_live_care_mode()
+
+        # Khi ở chế độ MANUAL: tạm dừng hoàn toàn Camera AI (không nhận diện, không can thiệp điều khiển)
+        if care_mode != "auto_ai":
+            if cached["metrics"] is not None:
+                cached["metrics"] = None
+                cached["boxes"] = []
+                vision_auto_controller.reset_device_streaks(device_code)
+            try:
+                import cv2  # type: ignore
+
+                canvas = frame.copy()
+                h, w = canvas.shape[:2]
+                overlay = canvas.copy()
+                cv2.rectangle(overlay, (0, 0), (w, 38), (30, 30, 35), -1)
+                cv2.addWeighted(overlay, 0.70, canvas, 0.30, 0, canvas)
+                cv2.putText(
+                    canvas,
+                    "MANUAL - CAMERA AI TAM DUNG",
+                    (10, 25),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.58,
+                    (120, 200, 255),
+                    2,
+                    cv2.LINE_AA,
+                )
+                return canvas
+            except Exception:
+                return frame
+
+        # Khi ở chế độ AUTO: chạy AI nhận diện và tự động điều khiển bình thường
         if cached["metrics"] is None or (frame_seq % analyze_every_n == 0):
             metrics, boxes = vision_analyzer.analyze_bgr_frame(
                 frame, plant_age_days=plant_age_days
             )
             cached["metrics"] = metrics
             cached["boxes"] = boxes
+            vision_auto_controller.process_detection(device_code, metrics)
         return vision_analyzer.annotate_bgr_frame(
             frame, cached["metrics"], cached["boxes"]
         )

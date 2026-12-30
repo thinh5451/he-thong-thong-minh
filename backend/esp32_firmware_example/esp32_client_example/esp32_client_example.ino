@@ -749,9 +749,14 @@ void setup() {
     Serial.println("{\"type\":\"log\",\"level\":\"error\",\"message\":\"Khong tim thay AHT20 tai 0x38\"}");
   }
 
-  bh1750Ready = lightMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE, 0x23, &Wire);
-  if (!bh1750Ready) {
-    Serial.println("{\"type\":\"log\",\"level\":\"error\",\"message\":\"Khong tim thay BH1750 tai 0x23\"}");
+  if (lightMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE, 0x23, &Wire)) {
+    bh1750Ready = true;
+  } else if (lightMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE, 0x5C, &Wire)) {
+    bh1750Ready = true;
+    Serial.println("{\"type\":\"log\",\"level\":\"info\",\"message\":\"Da tim thay BH1750 tai dia chi 0x5C\"}");
+  } else {
+    bh1750Ready = false;
+    Serial.println("{\"type\":\"log\",\"level\":\"error\",\"message\":\"Khong tim thay BH1750 tai 0x23 hoac 0x5C\"}");
   }
 
 #if USE_WIFI == 1

@@ -188,23 +188,46 @@ class PlantVisionAnalyzer:
 
         h, w = canvas.shape[:2]
         overlay = canvas.copy()
-        cv2.rectangle(overlay, (0, 0), (w, 46), (15, 20, 30), -1)
-        cv2.addWeighted(overlay, 0.72, canvas, 0.28, 0, canvas)
+        bar_h = 62
+        cv2.rectangle(overlay, (0, 0), (w, bar_h), (15, 20, 30), -1)
+        cv2.addWeighted(overlay, 0.74, canvas, 0.26, 0, canvas)
         hud_color = (80, 230, 140) if metrics.health_status == "healthy" else (0, 190, 255)
         if metrics.health_status == "disease_risk":
             hud_color = (60, 70, 245)
-        hud_text = (
-            f"AI: {metrics.predicted_stage.upper()} ({metrics.stage_confidence * 100:.0f}%) | "
-            f"{metrics.health_status} {metrics.health_score:.0f}/100"
+
+        stage_label = (
+            metrics.stage_detections[0]
+            if metrics.stage_detections
+            else f"{metrics.predicted_stage} ({metrics.stage_confidence * 100:.0f}%)"
+        )
+        health_label = (
+            metrics.health_detections[0]
+            if metrics.health_detections
+            else f"{metrics.health_status} ({metrics.health_score:.0f}/100)"
+        )
+        line1 = f"Giai doan: {stage_label}  |  La: {health_label}"
+        line2 = (
+            f"Trang thai: {metrics.health_status} {metrics.health_score:.0f}/100  |  "
+            f"AI: {', '.join(self.loaded_models) if self.loaded_models else 'HSV'}"
         )
         cv2.putText(
             canvas,
-            hud_text,
-            (10, 29),
+            line1,
+            (10, 24),
             cv2.FONT_HERSHEY_SIMPLEX,
-            0.58,
+            0.55,
             hud_color,
             2,
+            cv2.LINE_AA,
+        )
+        cv2.putText(
+            canvas,
+            line2,
+            (10, 48),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.46,
+            (220, 230, 240),
+            1,
             cv2.LINE_AA,
         )
         return canvas

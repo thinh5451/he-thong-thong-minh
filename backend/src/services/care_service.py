@@ -655,7 +655,19 @@ class CareService:
             plant = db.get(Plant, device.plant_id)
             if plant is not None:
                 plant.care_mode = care_mode
-                if care_mode == "auto_ai":
+                if care_mode == "manual":
+                    stale_auto_cmds = db.scalars(
+                        select(ControlCommand).where(
+                            ControlCommand.device_id == device.id,
+                            ControlCommand.source == "ai_auto",
+                            ControlCommand.status.in_(("pending", "sent")),
+                        )
+                    ).all()
+                    for auto_cmd in stale_auto_cmds:
+                        auto_cmd.status = "expired"
+                        auto_cmd.ack_message = "Expired when manual control triggered"
+                        auto_cmd.acked_at = utcnow()
+                elif care_mode == "auto_ai":
                     existing_states = db.scalars(
                         select(ActuatorState).where(ActuatorState.device_id == device.id)
                     ).all()

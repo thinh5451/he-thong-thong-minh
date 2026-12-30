@@ -65,8 +65,8 @@ export function DashboardLayout() {
 
     setPushToast({
       id: `telemetry-${Date.now()}`,
-      title: 'Thông báo đẩy: Vườn cần kiểm tra ngay',
-      message: `${outOfRange.join(', ')} vượt ngưỡng.`,
+      title: 'Vườn cần kiểm tra ngay',
+      message: `${outOfRange.join(', ')} ngoài ngưỡng tối ưu.`,
     });
     const timer = setTimeout(() => setPushToast(null), 30000);
     return () => clearTimeout(timer);

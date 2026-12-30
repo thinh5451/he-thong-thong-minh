@@ -6,7 +6,7 @@ export function CameraPanel() {
   const [streamError, setStreamError] = useState(false);
   const streamUrl =
     HMI_ENV.CAMERA_STREAM_URL ||
-    'http://192.168.69.103:8000/api/v1/camera/usb/stream?camera_index=1&fps=12';
+    'http://localhost:8000/api/v1/camera/usb/ai-stream?device_code=esp32-node-02&camera_index=0&fps=6&analyze_every_n=5';
 
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900/80">
@@ -30,7 +30,7 @@ export function CameraPanel() {
             alt="Camera vườn"
             onError={() => setStreamError(true)}
             onLoad={() => setStreamError(false)}
-            className="h-full w-full object-cover"
+            className="h-full w-full object-contain"
           />
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-4 text-center text-slate-400">

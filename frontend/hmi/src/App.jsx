@@ -21,7 +21,7 @@ function HmiConsole() {
     if (!latestAlarm) return;
     setPushToast({
       id: latestAlarm.id,
-      title: `Thông báo đẩy (${latestAlarm.source || 'HMI'})`,
+      title: `${latestAlarm.source || 'Cảnh báo'}`,
       message: latestAlarm.message,
     });
     const timer = setTimeout(() => setPushToast(null), 30000);
@@ -69,8 +69,8 @@ function HmiConsole() {
 
     setPushToast({
       id: `hmi-telemetry-${Date.now()}`,
-      title: 'Thông báo đẩy: Vườn cần kiểm tra ngay',
-      message: `${outOfRange.join(', ')} vượt ngưỡng.`,
+      title: 'Vườn cần kiểm tra ngay',
+      message: `${outOfRange.join(', ')} ngoài ngưỡng tối ưu.`,
     });
     const timer = setTimeout(() => setPushToast(null), 30000);
     return () => clearTimeout(timer);

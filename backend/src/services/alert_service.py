@@ -19,6 +19,34 @@ METRIC_LABELS_VI: dict[str, tuple[str, str]] = {
     "soil_moisture": ("Độ ẩm đất", "%"),
 }
 
+# Nhãn mô tả trực tiếp nhu cầu/tình trạng của cây theo từng thông số & chiều vượt ngưỡng
+METRIC_NEED_LABELS_VI: dict[str, dict[str, tuple[str, str]]] = {
+    "soil_moisture": {
+        "low": ("THIẾU NƯỚC", "Cây đang thiếu nước (cần tưới)"),
+        "high": ("NGẬP ÚNG", "Đất quá ẩm / nguy cơ ngập úng"),
+        "near_low": ("SẮP THIẾU NƯỚC", "Đất sắp khô (chuẩn bị tưới)"),
+        "near_high": ("SẮP QUÁ ẨM", "Đất sắp quá ẩm (giảm tưới)"),
+    },
+    "temperature": {
+        "low": ("QUÁ LẠNH", "Nhiệt độ quá thấp (cây bị lạnh)"),
+        "high": ("QUÁ NÓNG", "Nhiệt độ quá cao (cần làm mát)"),
+        "near_low": ("HƠI LẠNH", "Nhiệt độ hơi thấp"),
+        "near_high": ("HƠI NÓNG", "Nhiệt độ hơi cao (nên bật quạt)"),
+    },
+    "air_humidity": {
+        "low": ("KHÔNG KHÍ KHÔ", "Không khí khô (cần tăng ẩm)"),
+        "high": ("ẨM QUÁ CAO", "Độ ẩm quá cao (cần thông gió)"),
+        "near_low": ("HƠI KHÔ", "Không khí hơi khô"),
+        "near_high": ("HƠI ẨM", "Không khí hơi ẩm"),
+    },
+    "light_intensity": {
+        "low": ("THIẾU SÁNG", "Cây đang thiếu ánh sáng"),
+        "high": ("NẮNG GẮT", "Ánh sáng quá mạnh (cần che mát)"),
+        "near_low": ("HƠI THIẾU SÁNG", "Ánh sáng hơi yếu"),
+        "near_high": ("HƠI NẮNG GẮT", "Ánh sáng hơi mạnh"),
+    },
+}
+
 CARELOG_TITLES_VI: dict[str, str] = {
     "sensor_anomaly": "Cảm biến bất thường",
     "vision_health_alert": "Cảnh báo sức khỏe lá (Camera AI)",
@@ -64,7 +92,9 @@ def evaluate_environment_alerts(env: EnvironmentRealtimeOut) -> list[AlertOut]:
             near_margin = span * 0.10
 
             if value < rng.min or value > rng.max:
-                direction = "thấp hơn" if value < rng.min else "cao hơn"
+                is_low = value < rng.min
+                direction = "thấp hơn" if is_low else "cao hơn"
+                need_label, need_title = METRIC_NEED_LABELS_VI[metric_key]["low" if is_low else "high"]
                 alerts.append(
                     AlertOut(
                         id=f"threshold-{env.device_code}-{metric_key}",
@@ -73,12 +103,12 @@ def evaluate_environment_alerts(env: EnvironmentRealtimeOut) -> list[AlertOut]:
                         event_type="threshold_exceeded",
                         severity="critical",
                         metric=metric_key,
-                        status_label="VƯỢT NGƯỠNG",
+                        status_label=need_label,
                         current_value=round(value, 2),
                         min_threshold=rng.min,
                         max_threshold=rng.max,
                         unit=unit,
-                        title=f"{label_vi} vượt ngưỡng",
+                        title=need_title,
                         message=(
                             f"{label_vi} hiện tại {value:.1f}{unit} {direction} ngưỡng tối ưu "
                             f"({rng.min:.1f}–{rng.max:.1f}{unit}, giai đoạn {env.stage_code or 'hiện tại'})."
@@ -87,6 +117,8 @@ def evaluate_environment_alerts(env: EnvironmentRealtimeOut) -> list[AlertOut]:
                     )
                 )
             elif value <= rng.min + near_margin or value >= rng.max - near_margin:
+                is_low = value <= rng.min + near_margin
+                need_label, need_title = METRIC_NEED_LABELS_VI[metric_key]["near_low" if is_low else "near_high"]
                 alerts.append(
                     AlertOut(
                         id=f"warning-{env.device_code}-{metric_key}",
@@ -95,12 +127,12 @@ def evaluate_environment_alerts(env: EnvironmentRealtimeOut) -> list[AlertOut]:
                         event_type="threshold_warning",
                         severity="warning",
                         metric=metric_key,
-                        status_label="CẬN",
+                        status_label=need_label,
                         current_value=round(value, 2),
                         min_threshold=rng.min,
                         max_threshold=rng.max,
                         unit=unit,
-                        title=f"{label_vi} tiệm cận ngưỡng",
+                        title=need_title,
                         message=(
                             f"{label_vi} hiện tại {value:.1f}{unit} đang sát ngưỡng cho phép "
                             f"({rng.min:.1f}–{rng.max:.1f}{unit})."
